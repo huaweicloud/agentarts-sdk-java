@@ -10,9 +10,7 @@ import com.huaweicloud.agentarts.sdk.controlplane.supplement.CreateCoreRuntimeMe
 import com.huaweicloud.agentarts.sdk.controlplane.supplement.CreateCoreRuntimeResponseEx;
 import com.huaweicloud.agentarts.sdk.controlplane.supplement.ListCoreRuntimesMeta;
 import com.huaweicloud.agentarts.sdk.controlplane.supplement.ListCoreRuntimesResponseEx;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.UpdateCoreRunInvokeConfigEx;
 import com.huaweicloud.agentarts.sdk.controlplane.supplement.UpdateCoreRuntimeMeta;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.UpdateCoreRuntimeRequestBodyEx;
 import com.huaweicloud.agentarts.sdk.controlplane.supplement.UpdateCoreRuntimeResponseEx;
 import com.huaweicloud.agentarts.sdk.core.Constants;
 import com.huaweicloud.agentarts.sdk.core.config.AgentArtsConfig;
@@ -35,6 +33,7 @@ import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreRuntimeRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreRuntimeRequestBody;
 import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimesRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreRunInvokeConfig;
+import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreRuntimeRequestBody;
 import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreRuntimeRequest;
 
 import java.io.File;
@@ -278,8 +277,7 @@ public class DeployOperation {
      * {@link CreateCoreRuntimeMeta} / {@link UpdateCoreRuntimeMeta}.</p>
      *
      * <p>Fields upstream has not released yet are carried by the temporary supplements
-     * ({@link CoreRunInvokeConfigEx}, {@link UpdateCoreRunInvokeConfigEx},
-     * {@link UpdateCoreRuntimeRequestBodyEx}) so {@code url_match_type},
+     * ({@link CoreRunInvokeConfigEx}) so {@code url_match_type},
      * {@code file_transfer_config}, {@code network_config} and {@code agent_gateway_id} are not
      * silently dropped. Placeholder blocks the service rejects are handled by
      * {@link CoreRunIdentityCreateReqBodyEx} and {@link CoreRunOutboundNetworkEx} at serialization
@@ -376,15 +374,16 @@ public class DeployOperation {
     }
 
     /**
-     * Translate the same payload into the generated update body, sending exactly the fields the
-     * previous implementation's update path sent (no name, no identity_configuration, no arch, no version).
+     * Translate the same payload into the generated update body, sending only the fields the
+     * upstream update definition declares (aligned with the upstream design: network_config,
+     * agent_gateway_id and arch exist on create only, so updates do not send them).
      *
-     * <p>{@code network_config} and {@code agent_gateway_id} are missing upstream, so the temporary
-     * {@link UpdateCoreRuntimeRequestBodyEx} supplement carries them.</p>
+     * <p>The previous implementation also sent network_config/agent_gateway_id on update; that
+     * legacy behaviour is intentionally dropped here together with the temporary supplement.</p>
      */
-    static UpdateCoreRuntimeRequestBodyEx toUpdateBody(CreateAgentRequest payload) {
-        UpdateCoreRuntimeRequestBodyEx body = new UpdateCoreRuntimeRequestBodyEx();
-        body.withDescription(payload.getDescription())
+    static UpdateCoreRuntimeRequestBody toUpdateBody(CreateAgentRequest payload) {
+        return new UpdateCoreRuntimeRequestBody()
+                .withDescription(payload.getDescription())
                 .withArtifactSource(convert(payload.getArtifactSource(), CoreRunArtifactSource.class))
                 .withEnvironmentVariables(toEnvironmentVariables(payload.getEnvironmentVariables()))
                 .withInvokeConfig(toUpdateInvokeConfig(payload.getInvokeConfig()))
@@ -392,9 +391,6 @@ public class DeployOperation {
                 .withStorageConfig(convert(payload.getStorageConfig(), CoreRunStorageConfig.class))
                 .withTags(toTags(payload.getTags()))
                 .withExecutionAgencyName(payload.getExecutionAgencyName());
-        body.withNetworkConfig(convert(payload.getNetworkConfig(), CoreRunOutboundNetworkEx.class));
-        body.withAgentGatewayId(toUuid(payload.getAgentGatewayId()));
-        return body;
     }
 
     /** Create-path invoke_config; {@code url_match_type} rides on the temporary supplement. */
@@ -411,17 +407,17 @@ public class DeployOperation {
         return invoke;
     }
 
-    /** Update-path invoke_config; both missing fields ride on the temporary supplement. */
-    static UpdateCoreRunInvokeConfigEx toUpdateInvokeConfig(Map<String, Object> invokeConfig) {
+    /**
+     * Update-path invoke_config: the upstream update definition declares only port/protocol
+     * (file_transfer_config and url_match_type are create-only, aligned with the upstream design).
+     */
+    static UpdateCoreRunInvokeConfig toUpdateInvokeConfig(Map<String, Object> invokeConfig) {
         if (invokeConfig == null) {
             return null;
         }
-        UpdateCoreRunInvokeConfigEx invoke = new UpdateCoreRunInvokeConfigEx();
+        UpdateCoreRunInvokeConfig invoke = new UpdateCoreRunInvokeConfig();
         invoke.setPort(toInteger(invokeConfig.get("port")));
         invoke.setProtocol(UpdateCoreRunInvokeConfig.ProtocolEnum.fromValue(asString(invokeConfig.get("protocol"))));
-        invoke.setFileTransferConfig(
-                convert(asMap(invokeConfig.get("file_transfer_config")), CoreRunFileTransferConfig.class));
-        invoke.setUrlMatchType(asString(invokeConfig.get("url_match_type")));
         return invoke;
     }
 

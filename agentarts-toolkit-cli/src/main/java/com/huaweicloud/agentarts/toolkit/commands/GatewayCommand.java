@@ -2,29 +2,29 @@ package com.huaweicloud.agentarts.toolkit.commands;
 
 import com.huaweicloud.agentarts.sdk.controlplane.ControlPlaneClient;
 import com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreGatewayCredentialProviderConfigurationEx;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreGatewayResponseEx;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreGatewayResponseMeta;
 import com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreGatewayTargetConfigurationEx;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.ListCoreGatewayTargetsMeta;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.ListCoreGatewayTargetsResponseEx;
 import com.huaweicloud.agentarts.sdk.gateway.GatewayClient;
 import com.huaweicloud.sdk.agentarts.v1.model.CoreGatewayLogDeliveryConfigurationRequestBody;
 import com.huaweicloud.sdk.agentarts.v1.model.CoreGatewayOutboundNetworkConfiguration;
 import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreGatewayRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreGatewayRequestBody;
+import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreGatewayResponse;
 import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreGatewayTargetRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreGatewayTargetRequestBody;
 import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreGatewayTargetResponse;
 import com.huaweicloud.sdk.agentarts.v1.model.DeleteCoreGatewayRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.DeleteCoreGatewayTargetRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.ListCoreGatewayTargetsRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ListCoreGatewayTargetsResponse;
 import com.huaweicloud.sdk.agentarts.v1.model.ListCoreGatewaysRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.ListCoreGatewaysResponse;
 import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreGatewayRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreGatewayResponse;
 import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreGatewayTargetRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreGatewayTargetResponse;
 import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreGatewayRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreGatewayRequestBody;
+import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreGatewayResponse;
 import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreGatewayTargetRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreGatewayTargetRequestBody;
 import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreGatewayTargetResponse;
@@ -46,9 +46,9 @@ import java.util.UUID;
  * response round-trips the service wire losslessly (list/delete gateway, create/show/update/delete
  * target) call the generated {@code AgentArtsClient} invokers directly via
  * {@code ControlPlaneClient.invoke(String, SyncInvoker)}, so retry policy and failure logging apply.
- * Gateway show/create/update and list-targets have measured upstream gaps (wire key order, the
- * empty-string vpc ids, and the target summary {@code description}); those bind the minimal typed
- * supplements {@link CoreGatewayResponseEx} / {@link ListCoreGatewayTargetsResponseEx} instead.
+ * All gateway and gateway-target operations now call the generated invokers directly; the
+ * remaining wire differences (key order, empty-string vpc ids, and an undocumented list-item
+ * {@code description} not present in the API contract) are not compensated.
  * Arbitrary target/credential configuration maps ride on the
  * {@link CoreGatewayTargetConfigurationEx} / {@link CoreGatewayCredentialProviderConfigurationEx}
  * supplements because the generated configuration models are typed trees that drop unknown user
@@ -124,8 +124,9 @@ public class GatewayCommand implements Runnable {
                                 new CoreGatewayLogDeliveryConfigurationRequestBody().withEnabled(false))
                         .withOutboundNetworkConfiguration(new CoreGatewayOutboundNetworkConfiguration()
                                 .withNetworkMode(CoreGatewayOutboundNetworkConfiguration.NetworkModeEnum.fromValue("public")));
-                CoreGatewayResponseEx response = control.invoke(
-                        new CreateCoreGatewayRequest().withBody(body), CoreGatewayResponseMeta.createCoreGateway);
+                CreateCoreGatewayResponse response = control.invoke("CreateCoreGateway",
+                        control.getSyncClient().createCoreGatewayInvoker(
+                                new CreateCoreGatewayRequest().withBody(body)));
                 CliSupport.printUpstreamJson(response);
             } catch (ServiceResponseException e) {
                 CliSupport.fail("Error creating gateway (HTTP "
@@ -151,9 +152,9 @@ public class GatewayCommand implements Runnable {
                 ControlPlaneClient control = new ControlPlaneClient(null, skipSsl);
                 UpdateCoreGatewayRequestBody body = new UpdateCoreGatewayRequestBody()
                         .withDescription(description);
-                CoreGatewayResponseEx response = control.invoke(
-                        new UpdateCoreGatewayRequest().withGatewayId(toUuid(gatewayId)).withBody(body),
-                        CoreGatewayResponseMeta.updateCoreGateway);
+                UpdateCoreGatewayResponse response = control.invoke("UpdateCoreGateway",
+                        control.getSyncClient().updateCoreGatewayInvoker(
+                                new UpdateCoreGatewayRequest().withGatewayId(toUuid(gatewayId)).withBody(body)));
                 CliSupport.printUpstreamJson(response);
             } catch (ServiceResponseException e) {
                 CliSupport.fail("Error updating gateway (HTTP "
@@ -200,9 +201,9 @@ public class GatewayCommand implements Runnable {
         @Override public void run() {
             try {
                 ControlPlaneClient control = new ControlPlaneClient(null, skipSsl);
-                CoreGatewayResponseEx response = control.invoke(
-                        new ShowCoreGatewayRequest().withGatewayId(toUuid(gatewayId)),
-                        CoreGatewayResponseMeta.showCoreGateway);
+                ShowCoreGatewayResponse response = control.invoke("ShowCoreGateway",
+                        control.getSyncClient().showCoreGatewayInvoker(
+                                new ShowCoreGatewayRequest().withGatewayId(toUuid(gatewayId))));
                 CliSupport.printUpstreamJson(response);
             } catch (ServiceResponseException e) {
                 CliSupport.fail("Error getting gateway (HTTP "
@@ -388,10 +389,10 @@ public class GatewayCommand implements Runnable {
         @Override public void run() {
             try {
                 ControlPlaneClient control = new ControlPlaneClient(null, skipSsl);
-                ListCoreGatewayTargetsResponseEx response = control.invoke(
-                        new ListCoreGatewayTargetsRequest().withGatewayId(toUuid(gatewayId))
-                                .withLimit(limit).withOffset(offset),
-                        ListCoreGatewayTargetsMeta.listCoreGatewayTargets);
+                ListCoreGatewayTargetsResponse response = control.invoke("ListCoreGatewayTargets",
+                        control.getSyncClient().listCoreGatewayTargetsInvoker(
+                                new ListCoreGatewayTargetsRequest().withGatewayId(toUuid(gatewayId))
+                                        .withLimit(limit).withOffset(offset)));
                 CliSupport.printUpstreamJson(response);
             } catch (ServiceResponseException e) {
                 CliSupport.fail("Error listing gateway targets (HTTP "

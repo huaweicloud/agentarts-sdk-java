@@ -1,5 +1,12 @@
 /**
- * Temporary supplements for fields the upstream generated AgentArts SDK has not released yet.
+ * INTERNAL package — temporary supplements for fields the upstream generated AgentArts SDK has not
+ * released yet.
+ *
+ * <p><b>Not part of the public API.</b> These classes are implementation details used by the SDK's
+ * own operations (CLI, deploy/invoke, memory/gateway commands); callers never construct or
+ * reference them. The public entry points remain the generated {@code AgentArtsClient} invokers
+ * reached through {@link com.huaweicloud.agentarts.sdk.controlplane.ControlPlaneClient}. Do not
+ * document these classes in user guides.</p>
  *
  * <p><b>Why this package exists.</b> The CLI management-plane migration must reuse the upstream
  * generated SDK (huaweicloud-sdk-agentarts 3.1.225) through
@@ -35,23 +42,18 @@
  * the service wire losslessly — verified live for {@code ListCoreGateways}, {@code DeleteCoreGateway},
  * {@code CreateCoreGatewayTarget}, {@code ShowCoreGatewayTarget}, {@code UpdateCoreGatewayTarget},
  * {@code DeleteCoreGatewayTarget}, {@code CreateCoreSpaceApiKey} and {@code DeleteCoreSpace}. The
- * remaining operations have measured upstream gaps and use minimal typed supplements instead of the
- * deleted raw-JSON catch-all: gateway show/create/update reorder {@code agent_gateway_id}/
- * {@code endpoint_url} and drop the empty-string vpc ids
- * ({@link com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreGatewayResponseEx} +
- * {@link com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreGatewayResponseMeta});
- * {@code ListCoreGatewayTargets} reorders {@code total}/{@code size} and drops item
- * {@code description}
- * ({@link com.huaweicloud.agentarts.sdk.controlplane.supplement.ListCoreGatewayTargetsResponseEx} +
- * {@link com.huaweicloud.agentarts.sdk.controlplane.supplement.ListCoreGatewayTargetsMeta}); the space
+ * remaining operations have measured functional gaps and use minimal typed supplements instead of the
+ * deleted raw-JSON catch-all: gateway show/create/update call the generated invokers directly
+ * (key order / empty-string vpc ids are presentation-only and not required to match byte-for-byte);
+ * {@code ListCoreGatewayTargets} also uses the generated invoker directly (the undocumented item
+ * {@code description} is not in the API contract); the space
  * show/create/update definitions declare no {@code body} response field, so the flat wire never
  * reaches {@code getBody()}
  * ({@link com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreSpaceBodyMeta} +
  * {@link com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreSpaceResponseEx} +
- * {@link com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreSpaceEx}); and
- * {@code CoreSpaceSummary} lacks {@code message_ttl_hours}
- * ({@link com.huaweicloud.agentarts.sdk.controlplane.supplement.ListCoreSpacesMeta} +
- * {@link com.huaweicloud.agentarts.sdk.controlplane.supplement.ListCoreSpacesResponseEx}). Arbitrary
+ * {@link com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreSpaceEx}); {@code ListCoreSpaces}
+ * uses the generated invoker directly since 3.1.226 declares {@code message_ttl_hours} on
+ * {@code CoreSpaceSummary}. Arbitrary
  * target/credential configuration maps the CLI posts verbatim ride on
  * {@link com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreGatewayTargetConfigurationEx} /
  * {@link com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreGatewayCredentialProviderConfigurationEx}

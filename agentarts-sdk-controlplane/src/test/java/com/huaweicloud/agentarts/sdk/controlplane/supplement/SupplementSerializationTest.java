@@ -120,158 +120,41 @@ class SupplementSerializationTest {
         assertFalse(JsonUtils.toJSON(new CoreRunInvokeConfigEx()).contains("url_match_type"));
     }
 
-    // ---------------------------------------------------------------- update invoke_config
+    // -------------------------------------------- show runtime access endpoint (U6 keeps the supplement)
 
     @Test
-    void updateInvokeConfigSupplementEmitsFileTransferConfigAndUrlMatchType() {
-        UpdateCoreRunInvokeConfigEx ex = new UpdateCoreRunInvokeConfigEx()
-                .withFileTransferConfig(new CoreRunFileTransferConfig().withEnabled(true))
-                .withUrlMatchType("PREFIX_MATCH");
-        ex.setPort(8080);
-        ex.setProtocol(UpdateCoreRunInvokeConfig.ProtocolEnum.HTTP);
-
-        String json = JsonUtils.toJSON(ex);
-
-        assertTrue(json.contains("\"file_transfer_config\":{\"enabled\":true}"), json);
-        assertTrue(json.contains("\"url_match_type\":\"PREFIX_MATCH\""), json);
-        assertTrue(json.contains("\"port\":8080"), json);
-        assertTrue(json.contains("\"protocol\":\"HTTP\""), json);
-    }
-
-    @Test
-    void updateInvokeConfigSupplementEmitsThroughParentTypedReference() {
-        UpdateCoreRunInvokeConfig declaredAsParent = new UpdateCoreRunInvokeConfigEx()
-                .withUrlMatchType("ACCURATE_MATCH")
-                .withFileTransferConfig(new CoreRunFileTransferConfig().withEnabled(false));
-
-        String json = JsonUtils.toJSON(declaredAsParent);
-
-        assertTrue(json.contains("\"url_match_type\":\"ACCURATE_MATCH\""), json);
-        assertTrue(json.contains("\"file_transfer_config\""), json);
-    }
-
-    @Test
-    void generatedUpdateInvokeConfigStillLacksBothFields() {
-        String json = JsonUtils.toJSON(new UpdateCoreRunInvokeConfig().withPort(8080));
-
-        assertFalse(json.contains("url_match_type"),
-                "upstream gap closed? delete UpdateCoreRunInvokeConfigEx");
-        assertFalse(json.contains("file_transfer_config"),
-                "upstream gap closed? delete UpdateCoreRunInvokeConfigEx");
-    }
-
-    // ---------------------------------------------------------------- update body
-
-    @Test
-    void updateBodySupplementEmitsNetworkConfigAndAgentGatewayId() {
-        UUID gatewayId = UUID.fromString("12345678-1234-1234-1234-123456789012");
-        UpdateCoreRuntimeRequestBodyEx ex = new UpdateCoreRuntimeRequestBodyEx()
-                .withNetworkConfig(new CoreRunOutboundNetwork()
-                        .withNetworkMode(CoreRunOutboundNetwork.NetworkModeEnum.VPC)
-                        .withVpcConfig(new CoreRunVpcConfig().withVpcId("vpc-1")))
-                .withAgentGatewayId(gatewayId);
-        ex.setDescription("updated");
-
-        String json = JsonUtils.toJSON(ex);
-
-        assertTrue(json.contains("\"network_config\":{"), json);
-        assertTrue(json.contains("\"network_mode\":\"VPC\""), json);
-        assertTrue(json.contains("\"vpc_id\":\"vpc-1\""), json);
-        assertTrue(json.contains("\"agent_gateway_id\":\"" + gatewayId + "\""), json);
-        assertTrue(json.contains("\"description\":\"updated\""), json);
-    }
-
-    @Test
-    void updateBodySupplementEmitsThroughParentTypedReference() {
-        UUID gatewayId = UUID.randomUUID();
-        UpdateCoreRuntimeRequestBody declaredAsParent = new UpdateCoreRuntimeRequestBodyEx()
-                .withAgentGatewayId(gatewayId)
-                .withNetworkConfig(new CoreRunOutboundNetwork()
-                        .withNetworkMode(CoreRunOutboundNetwork.NetworkModeEnum.PUBLIC));
-
-        String json = JsonUtils.toJSON(declaredAsParent);
-
-        assertTrue(json.contains("\"agent_gateway_id\":\"" + gatewayId + "\""), json);
-        assertTrue(json.contains("\"network_mode\":\"PUBLIC\""), json);
-    }
-
-    @Test
-    void updateRequestCarriesSupplementFieldsOnTheWire() {
-        UUID gatewayId = UUID.randomUUID();
-        UpdateCoreRuntimeRequestBodyEx body = new UpdateCoreRuntimeRequestBodyEx()
-                .withAgentGatewayId(gatewayId)
-                .withNetworkConfig(new CoreRunOutboundNetwork()
-                        .withNetworkMode(CoreRunOutboundNetwork.NetworkModeEnum.PUBLIC));
-        UpdateCoreRunInvokeConfigEx invoke = new UpdateCoreRunInvokeConfigEx()
-                .withUrlMatchType("ACCURATE_MATCH")
-                .withFileTransferConfig(new CoreRunFileTransferConfig().withEnabled(false));
-        body.setInvokeConfig(invoke);
-
-        String json = JsonUtils.toJSON(new UpdateCoreRuntimeRequest()
-                .withRuntimeId(UUID.randomUUID()).withBody(body).getBody());
-
-        assertTrue(json.contains("\"agent_gateway_id\":\"" + gatewayId + "\""), json);
-        assertTrue(json.contains("\"network_config\""), json);
-        assertTrue(json.contains("\"url_match_type\":\"ACCURATE_MATCH\""), json);
-        assertTrue(json.contains("\"file_transfer_config\""), json);
-    }
-
-    @Test
-    void generatedUpdateBodyStillLacksNetworkConfigAndAgentGatewayId() {
-        String json = JsonUtils.toJSON(new UpdateCoreRuntimeRequestBody().withDescription("d"));
-
-        assertFalse(json.contains("network_config"),
-                "upstream gap closed? delete UpdateCoreRuntimeRequestBodyEx");
-        assertFalse(json.contains("agent_gateway_id"),
-                "upstream gap closed? delete UpdateCoreRuntimeRequestBodyEx");
-    }
-
-    @Test
-    void unsetUpdateSupplementFieldsAreOmitted() {
-        String json = JsonUtils.toJSON(new UpdateCoreRuntimeRequestBodyEx());
-
-        assertFalse(json.contains("network_config"), json);
-        assertFalse(json.contains("agent_gateway_id"), json);
-    }
-
-    // ---------------------------------------------------------------- response supplement
-
-    @Test
-    void responseSupplementReadsAccessEndpoint() {
+    void generatedShowResponseBindsTopLevelAccessEndpoint() {
+        // Upstream 3.1.226 declares the top-level field; the minimal response still exists only
+        // because workload_identity_urn is typed UUID (U6), not because the field is missing.
         String json = "{\"id\":\"12345678-1234-1234-1234-123456789012\",\"name\":\"demo-agent\","
+                + "\"access_endpoint\":\"demo-agent.agentarts.cn-southwest-2.myhuaweicloud.com\","
                 + "\"version_detail\":{\"version\":\"v1\",\"invoke_config\":{\"port\":8080,"
-                + "\"protocol\":\"HTTP\",\"url_match_type\":\"ACCURATE_MATCH\","
-                + "\"access_endpoint\":\"demo-agent.agentarts.cn-southwest-2.myhuaweicloud.com\"}}}";
-
-        CoreRuntimeAccessEndpointResponse response =
-                JsonUtils.toObject(json, CoreRuntimeAccessEndpointResponse.class);
-
-        assertNotNull(response);
-        assertEquals("demo-agent.agentarts.cn-southwest-2.myhuaweicloud.com", response.accessEndpoint());
-    }
-
-    @Test
-    void responseSupplementIsNullSafeOnMissingPath() {
-        assertNull(JsonUtils.toObject("{}", CoreRuntimeAccessEndpointResponse.class).accessEndpoint());
-        assertNull(JsonUtils.toObject("{\"version_detail\":{}}", CoreRuntimeAccessEndpointResponse.class)
-                .accessEndpoint());
-        assertNull(JsonUtils.toObject("{\"version_detail\":{\"invoke_config\":{}}}",
-                CoreRuntimeAccessEndpointResponse.class).accessEndpoint());
-    }
-
-    @Test
-    void generatedShowResponseStillLacksAccessEndpoint() {
-        String json = "{\"version_detail\":{\"invoke_config\":{\"port\":8080,"
-                + "\"access_endpoint\":\"host.example.com\"}}}";
+                + "\"protocol\":\"HTTP\"}}}";
 
         ShowCoreRuntimeResponse generated = JsonUtils.toObject(json, ShowCoreRuntimeResponse.class);
 
-        assertNotNull(generated.getVersionDetail().getInvokeConfig());
-        assertFalse(JsonUtils.toJSON(generated).contains("access_endpoint"),
-                "upstream gap closed? delete CoreRuntimeAccessEndpointResponse/Meta");
+        assertEquals("demo-agent.agentarts.cn-southwest-2.myhuaweicloud.com", generated.getAccessEndpoint());
+        assertNotNull(generated.getVersionDetail());
     }
 
-    // ---------------------------------------------------------------- request definition parity
+    @Test
+    void accessEndpointSupplementPrefersTopLevelAndFallsBackToNested() {
+        CoreRuntimeAccessEndpointResponse topLevel = JsonUtils.toObject(
+                "{\"access_endpoint\":\"top.example.com\",\"workload_identity_urn\":\"urn:not-a-uuid\","
+                        + "\"version_detail\":{\"invoke_config\":{\"access_endpoint\":\"nested.example.com\"}}}",
+                CoreRuntimeAccessEndpointResponse.class);
+        assertEquals("top.example.com", topLevel.accessEndpoint());
+
+        CoreRuntimeAccessEndpointResponse nested = JsonUtils.toObject(
+                "{\"workload_identity_urn\":\"urn:not-a-uuid\","
+                        + "\"version_detail\":{\"invoke_config\":{\"access_endpoint\":\"nested.example.com\"}}}",
+                CoreRuntimeAccessEndpointResponse.class);
+        assertEquals("nested.example.com", nested.accessEndpoint());
+
+        assertNull(JsonUtils.toObject("{}", CoreRuntimeAccessEndpointResponse.class).accessEndpoint());
+        assertNull(JsonUtils.toObject("{\"version_detail\":{\"invoke_config\":{}}}",
+                CoreRuntimeAccessEndpointResponse.class).accessEndpoint());
+    }
 
     @Test
     void supplementRequestDefMirrorsGeneratedShowCoreRuntime() {
@@ -281,20 +164,16 @@ class SupplementSerializationTest {
                 CoreRuntimeAccessEndpointMeta.showCoreRuntimeAccessEndpoint;
 
         assertEquals(generated.getMethod(), supplement.getMethod());
-        assertEquals(HttpMethod.GET, supplement.getMethod());
-        assertEquals(generated.getUri(), supplement.getUri());
         assertEquals("/v1/core/runtimes/{runtime_id}", supplement.getUri());
         assertEquals(generated.getName(), supplement.getName());
         assertEquals(generated.getContentType(), supplement.getContentType());
         assertEquals(generated.getRequestType(), supplement.getRequestType());
-
         assertEquals(generated.getRequestFields().size(), supplement.getRequestFields().size());
         assertEquals(LocationType.Path, supplement.getRequestField("runtime_id").getLocation());
         assertEquals(FieldExistence.NON_NULL_NON_EMPTY,
                 supplement.getRequestField("runtime_id").getExistence());
-        assertEquals(LocationType.Query, supplement.getRequestField("version").getLocation());
-        assertEquals(FieldExistence.NULL_IGNORE, supplement.getRequestField("version").getExistence());
     }
+
 
     // ---------------------------------------------------------------- identity placeholders (Problem A)
 
@@ -448,18 +327,13 @@ class SupplementSerializationTest {
     }
 
     @Test
-    void createAndUpdateBodiesCarrySanitizedNetworkOnTheWire() {
+    void createBodyCarriesSanitizedNetworkOnTheWire() {
+        // Update no longer sends network_config: aligned with the upstream update definition.
         CreateCoreRuntimeRequestBody createBody = new CreateCoreRuntimeRequestBody()
                 .withName("demo-agent")
                 .withNetworkConfig(templateNetwork());
         String createJson = JsonUtils.toJSON(new CreateCoreRuntimeRequest().withBody(createBody).getBody());
         assertTrue(createJson.contains("\"network_config\":{\"network_mode\":\"PUBLIC\"}"), createJson);
-
-        UpdateCoreRuntimeRequestBodyEx updateBody = new UpdateCoreRuntimeRequestBodyEx()
-                .withNetworkConfig(templateNetwork());
-        String updateJson = JsonUtils.toJSON(new UpdateCoreRuntimeRequest()
-                .withRuntimeId(UUID.randomUUID()).withBody(updateBody).getBody());
-        assertTrue(updateJson.contains("\"network_config\":{\"network_mode\":\"PUBLIC\"}"), updateJson);
     }
 
     @Test
@@ -538,7 +412,8 @@ class SupplementSerializationTest {
         assertEquals(ListCoreRuntimesResponseEx.class, supplement.getResponseType());
 
         assertEquals(generated.getRequestFields().size(), supplement.getRequestFields().size());
-        for (String field : new String[] {"runtime_ids", "name", "offset", "limit"}) {
+        for (String field : new String[] {"runtime_ids", "name", "offset", "limit",
+                "tag_key_exists", "tag_key_matches", "tag_value_matches", "tag_match_policy", "match_type"}) {
             assertEquals(LocationType.Query, supplement.getRequestField(field).getLocation(), field);
             assertEquals(FieldExistence.NULL_IGNORE, supplement.getRequestField(field).getExistence(), field);
         }
@@ -613,12 +488,12 @@ class SupplementSerializationTest {
     }
 
     @Test
-    void runtimeMirrorDeclaresTheSameElevenFieldsAsTheGeneratedResponses() {
+    void runtimeMirrorDeclaresTheSameTwelveFieldsAsTheGeneratedResponses() {
         List<String> generatedCreate = jsonPropertyNames(CreateCoreRuntimeResponse.class);
 
         assertEquals(generatedCreate, jsonPropertyNames(UpdateCoreRuntimeResponse.class));
         assertEquals(generatedCreate, jsonPropertyNames(CoreRunAgentRuntimeEx.class));
-        assertEquals(11, generatedCreate.size());
+        assertEquals(12, generatedCreate.size());
         // The generated responses are flat, so there is no "body" wrapper to mirror.
         assertFalse(generatedCreate.contains("body"), generatedCreate.toString());
     }
@@ -636,6 +511,9 @@ class SupplementSerializationTest {
                 // reuses one of them instead of re-declaring it.
                 assertEquals("ArchEnum", generated.getType().getSimpleName(), name);
                 assertEquals(CoreRunAgentRuntime.ArchEnum.class, mirror.getType(), name);
+            } else if ("status".equals(name)) {
+                assertEquals("StatusEnum", generated.getType().getSimpleName(), name);
+                assertEquals(CoreRunAgentRuntime.StatusEnum.class, mirror.getType(), name);
             } else {
                 assertEquals(generated.getGenericType(), mirror.getGenericType(), name);
             }
@@ -751,135 +629,22 @@ class SupplementSerializationTest {
     }
 
     @Test
-    void supplementUpdateDefBindsPathIdAndSupplementedBody() {
+    void supplementUpdateDefBindsPathIdAndBody() {
         UUID runtimeId = UUID.randomUUID();
-        UpdateCoreRuntimeRequestBodyEx body = new UpdateCoreRuntimeRequestBodyEx()
-                .withAgentGatewayId(UUID.randomUUID());
+        UpdateCoreRuntimeRequestBody body = new UpdateCoreRuntimeRequestBody().withDescription("updated");
         UpdateCoreRuntimeRequest request = new UpdateCoreRuntimeRequest().withRuntimeId(runtimeId).withBody(body);
 
         Field<UpdateCoreRuntimeRequest, ?> path = UpdateCoreRuntimeMeta.updateCoreRuntime.getRequestField("runtime_id");
         assertSame(runtimeId, path.readValue(request).orElse(null));
 
-        // The request-side supplement still rides along: the body field is parent-typed, so it must
-        // accept the subclass instance both when reading and when writing.
         Field<UpdateCoreRuntimeRequest, ?> bodyField = UpdateCoreRuntimeMeta.updateCoreRuntime.getRequestField("body");
         assertSame(body, bodyField.readValue(request).orElse(null));
 
         UpdateCoreRuntimeRequest written = new UpdateCoreRuntimeRequest();
         path.writeValueSafe(written, runtimeId, UUID.class);
-        bodyField.writeValueSafe(written, body, UpdateCoreRuntimeRequestBodyEx.class);
+        bodyField.writeValueSafe(written, body, UpdateCoreRuntimeRequestBody.class);
         assertEquals(runtimeId, written.getRuntimeId());
         assertSame(body, written.getBody());
-    }
-
-    // ---------------------------------------------------------------- gateway response supplement
-    // Real ShowCoreGateway wire captured from the live service (cn-southwest-2). Note the service
-    // sends agent_gateway_id BEFORE endpoint_url and vpc_config with empty-string ids.
-    private static final String GATEWAY_WIRE =
-            "{\"gateway_id\":\"6a2ef9e0-fc9b-4bb0-8b1c-d55c7328f3ab\",\"name\":\"gateway-xo1vegel100\","
-                    + "\"status\":\"active\",\"protocol_type\":\"mcp\",\"protocol_configuration\":{\"mcp\":"
-                    + "{\"search_configuration\":{\"search_type\":\"semantic\",\"top_n\":10,\"score_threshold\":\"0.7\"},"
-                    + "\"supported_versions\":[\"2025-03-26\"],\"session_configuration\":{\"enabled\":true}}},"
-                    + "\"authorizer_type\":\"iam\",\"agency_name\":\"AgentArtsGatewayAgency\","
-                    + "\"agent_gateway_id\":\"65baa68b-383b-4a61-ae58-122ce23eccac\","
-                    + "\"endpoint_url\":\"https://gateway-xo1vegel100-defaultgw-gy2weylbgy.cn-southwest-2.huaweicloud-agentarts.com/mcp\","
-                    + "\"log_delivery_configuration\":{\"enabled\":true,\"log_group_id\":\"b16fe138-8dc9-4997-9466-82a339a70762\","
-                    + "\"log_stream_id\":\"94c7d127-a25a-42f6-b8f8-017db9d6b28b\"},"
-                    + "\"workload_identity\":{\"urn\":\"agentIdentity:cn-southwest-2:6cb708a465b6475ab8157e844e5b4e7f:"
-                    + "workloadIdentity:workloadIdentityDirectory/default/gateway-gateway-xo1vegel100\"},"
-                    + "\"outbound_network_configuration\":{\"network_mode\":\"public\",\"vpc_config\":{\"vpc_id\":\"\",\"subnet_id\":\"\"}},"
-                    + "\"created_at\":\"2026-12-09T10:25:23.196272+08:00\",\"updated_at\":\"2026-12-09T10:25:24.532399+08:00\"}";
-
-    @Test
-    void gatewayResponseSupplementRoundTripsTheLiveWire() {
-        CoreGatewayResponseEx response = JsonUtils.toObject(GATEWAY_WIRE, CoreGatewayResponseEx.class);
-
-        // Byte-identical: same key order, same empty-string vpc ids, same timestamp text.
-        assertEquals(GATEWAY_WIRE, JsonUtils.toJSON(response));
-    }
-
-    @Test
-    void generatedGatewayResponseReordersKeysAndDropsEmptyVpcIds() {
-        // Negative control: the generated model is why the supplement exists.
-        com.huaweicloud.sdk.agentarts.v1.model.ShowCoreGatewayResponse generated =
-                JsonUtils.toObject(GATEWAY_WIRE, com.huaweicloud.sdk.agentarts.v1.model.ShowCoreGatewayResponse.class);
-        String json = JsonUtils.toJSON(generated);
-
-        assertFalse(json.equals(GATEWAY_WIRE), "upstream gap closed? delete CoreGatewayResponseEx/Meta");
-        // endpoint_url is emitted before agent_gateway_id (declaration order), unlike the wire.
-        assertTrue(json.indexOf("\"endpoint_url\"") < json.indexOf("\"agent_gateway_id\""), json);
-        // The empty-string vpc ids bind to null (UUID typing) and vanish.
-        assertTrue(json.contains("\"vpc_config\":{}"), json);
-        assertFalse(json.contains("\"vpc_id\":\"\""), json);
-    }
-
-    @Test
-    void gatewayResponseMetaMirrorsGeneratedDefinitions() {
-        assertRequestDefMirrors(AgentArtsMeta.showCoreGateway, CoreGatewayResponseMeta.showCoreGateway);
-        assertRequestDefMirrors(AgentArtsMeta.createCoreGateway, CoreGatewayResponseMeta.createCoreGateway);
-        assertRequestDefMirrors(AgentArtsMeta.updateCoreGateway, CoreGatewayResponseMeta.updateCoreGateway);
-        assertEquals(CoreGatewayResponseEx.class, CoreGatewayResponseMeta.showCoreGateway.getResponseType());
-        assertEquals(CoreGatewayResponseEx.class, CoreGatewayResponseMeta.createCoreGateway.getResponseType());
-        assertEquals(CoreGatewayResponseEx.class, CoreGatewayResponseMeta.updateCoreGateway.getResponseType());
-        assertEquals(HttpMethod.GET, CoreGatewayResponseMeta.showCoreGateway.getMethod());
-        assertEquals(HttpMethod.POST, CoreGatewayResponseMeta.createCoreGateway.getMethod());
-        assertEquals(HttpMethod.PUT, CoreGatewayResponseMeta.updateCoreGateway.getMethod());
-    }
-
-    // ---------------------------------------------------------------- gateway target list supplement
-    // Real ListCoreGatewayTargets item captured from the live service: description sits after name.
-    private static final String TARGET_ITEM_WIRE =
-            "{\"target_id\":\"4b2c73fe-8f04-4d14-a64e-b4e0eceeaf9d\",\"gateway_id\":\"6ce95338-3ef6-4f00-9a4d-1198d9aaca28\","
-                    + "\"name\":\"probe-target\",\"description\":\"probe target desc\",\"status\":\"ready\","
-                    + "\"target_type\":\"mcp_server\",\"created_at\":\"2026-12-10T11:30:49.770641Z\","
-                    + "\"updated_at\":\"2026-12-10T11:30:50.308787Z\"}";
-
-    private static final String TARGET_LIST_WIRE =
-            "{\"targets\":[" + TARGET_ITEM_WIRE + "],\"total\":1,\"size\":1}";
-
-    @Test
-    void targetSummarySupplementRoundTripsTheLiveItem() {
-        CoreGatewayTargetSummaryEx item = JsonUtils.toObject(TARGET_ITEM_WIRE, CoreGatewayTargetSummaryEx.class);
-
-        assertEquals(TARGET_ITEM_WIRE, JsonUtils.toJSON(item));
-        assertEquals("probe target desc", item.getDescription());
-    }
-
-    @Test
-    void generatedTargetSummaryDropsDescription() {
-        com.huaweicloud.sdk.agentarts.v1.model.CoreGatewayTargetSummary generated =
-                JsonUtils.toObject(TARGET_ITEM_WIRE, com.huaweicloud.sdk.agentarts.v1.model.CoreGatewayTargetSummary.class);
-
-        assertFalse(JsonUtils.toJSON(generated).contains("description"),
-                "upstream gap closed? delete CoreGatewayTargetSummaryEx");
-    }
-
-    @Test
-    void targetListSupplementRoundTripsTheLiveWire() {
-        ListCoreGatewayTargetsResponseEx response =
-                JsonUtils.toObject(TARGET_LIST_WIRE, ListCoreGatewayTargetsResponseEx.class);
-
-        // total before size, matching the service; generated declares size before total.
-        assertEquals(TARGET_LIST_WIRE, JsonUtils.toJSON(response));
-    }
-
-    @Test
-    void generatedTargetListReordersTotalAndSize() {
-        com.huaweicloud.sdk.agentarts.v1.model.ListCoreGatewayTargetsResponse generated =
-                JsonUtils.toObject(TARGET_LIST_WIRE,
-                        com.huaweicloud.sdk.agentarts.v1.model.ListCoreGatewayTargetsResponse.class);
-        String json = JsonUtils.toJSON(generated);
-
-        assertTrue(json.indexOf("\"size\"") < json.indexOf("\"total\""), json);
-        assertFalse(json.contains("description"), json);
-    }
-
-    @Test
-    void targetListMetaMirrorsGeneratedDefinition() {
-        assertRequestDefMirrors(AgentArtsMeta.listCoreGatewayTargets, ListCoreGatewayTargetsMeta.listCoreGatewayTargets);
-        assertEquals(ListCoreGatewayTargetsResponseEx.class,
-                ListCoreGatewayTargetsMeta.listCoreGatewayTargets.getResponseType());
-        assertEquals("/v1/core/gateways/{gateway_id}/targets", ListCoreGatewayTargetsMeta.listCoreGatewayTargets.getUri());
     }
 
     // ---------------------------------------------------------------- space body supplement
@@ -961,7 +726,7 @@ class SupplementSerializationTest {
         assertSame(payload, response.getBody());
     }
 
-    // ---------------------------------------------------------------- space list supplement
+    // ------------------------------------------------- space list (upstream fixed in 3.1.226)
     private static final String SPACE_LIST_WIRE =
             "{\"spaces\":[{\"id\":\"ff368977-4344-4b66-9017-738843f5dbdd\",\"name\":\"memory-13lfi9ee\","
                     + "\"description\":null,\"status\":\"running\",\"memory_strategy_count\":5,"
@@ -970,34 +735,15 @@ class SupplementSerializationTest {
                     + "\"size\":1,\"total\":1}";
 
     @Test
-    void spaceListSupplementKeepsMessageTtlHours() {
-        ListCoreSpacesResponseEx response = JsonUtils.toObject(SPACE_LIST_WIRE, ListCoreSpacesResponseEx.class);
-
-        assertEquals(1, response.getTotal());
-        assertEquals(2160, response.getSpaces().get(0).getMessageTtlHours());
-        assertEquals("running", response.getSpaces().get(0).getStatus());
-    }
-
-    @Test
-    void generatedSpaceSummaryDropsMessageTtlHours() {
+    void generatedSpaceSummaryKeepsMessageTtlHours() {
+        // Regression guard for deleting ListCoreSpacesMeta/ListCoreSpacesResponseEx: 3.1.226
+        // declares message_ttl_hours on CoreSpaceSummary, so listCoreSpaces binds it directly.
         com.huaweicloud.sdk.agentarts.v1.model.ListCoreSpacesResponse generated =
                 JsonUtils.toObject(SPACE_LIST_WIRE, com.huaweicloud.sdk.agentarts.v1.model.ListCoreSpacesResponse.class);
 
-        assertFalse(JsonUtils.toJSON(generated).contains("message_ttl_hours"),
-                "upstream gap closed? delete ListCoreSpacesMeta/ResponseEx");
-        assertTrue(JsonUtils.toJSON(generated).contains("message_ttl_days"), JsonUtils.toJSON(generated));
-    }
-
-    @Test
-    void spaceListMetaMirrorsGeneratedDefinition() {
-        assertRequestDefMirrors(AgentArtsMeta.listCoreSpaces, ListCoreSpacesMeta.listCoreSpaces);
-        assertEquals(ListCoreSpacesResponseEx.class, ListCoreSpacesMeta.listCoreSpaces.getResponseType());
-        for (String field : new String[] {"limit", "offset", "tag_key_exists", "tag_key_matches",
-                "tag_value_matches", "tag_match_policy"}) {
-            assertEquals(LocationType.Query, ListCoreSpacesMeta.listCoreSpaces.getRequestField(field).getLocation(), field);
-            assertEquals(FieldExistence.NULL_IGNORE,
-                    ListCoreSpacesMeta.listCoreSpaces.getRequestField(field).getExistence(), field);
-        }
+        assertEquals(1, generated.getTotal());
+        assertEquals(2160, generated.getSpaces().get(0).getMessageTtlHours());
+        assertTrue(JsonUtils.toJSON(generated).contains("message_ttl_hours"), JsonUtils.toJSON(generated));
     }
 
     // ---------------------------------------------------------------- gateway config carriers

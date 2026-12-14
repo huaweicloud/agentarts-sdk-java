@@ -4,8 +4,6 @@ import com.huaweicloud.agentarts.sdk.controlplane.ControlPlaneClient;
 import com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreSpaceBodyMeta;
 import com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreSpaceEx;
 import com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreSpaceResponseEx;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.ListCoreSpacesMeta;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.ListCoreSpacesResponseEx;
 import com.huaweicloud.agentarts.sdk.memory.model.SpaceInfo;
 import com.huaweicloud.agentarts.sdk.memory.model.SpaceListResponse;
 import com.huaweicloud.sdk.agentarts.v1.model.CoreSpacePrivateNetworkRequestBody;
@@ -17,6 +15,7 @@ import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreSpaceRequestBody;
 import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreSpaceNetworkRequestBody;
 import com.huaweicloud.sdk.agentarts.v1.model.DeleteCoreSpaceRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.ListCoreSpacesRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ListCoreSpacesResponse;
 import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreSpaceRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreSpaceRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreSpaceRequestBody;
@@ -36,13 +35,14 @@ import java.util.UUID;
  * {@link ControlPlaneClient} (control-plane AK/SK read from the environment via {@code Constants}) on
  * the shared upstream HcClient, and prints the result as JSON to stdout when {@code --output json} is
  * set. API-key creation and deletion call the generated {@code AgentArtsClient} invokers directly via
- * {@code ControlPlaneClient.invoke(String, SyncInvoker)}. Space show/create/update and list bind the
- * minimal typed supplements ({@link CoreSpaceResponseEx}/{@link CoreSpaceEx},
- * {@link ListCoreSpacesResponseEx}) because the generated space definitions declare no {@code body}
- * response field (the flat wire never reaches {@code getBody()}) and {@code CoreSpaceSummary} lacks
- * {@code message_ttl_hours}; the payload is read via {@code getBody()} and converted into the same
+ * {@code ControlPlaneClient.invoke(String, SyncInvoker)}. Space show/create/update bind the
+ * minimal typed supplements ({@link CoreSpaceResponseEx}/{@link CoreSpaceEx}) because the generated
+ * space definitions declare no {@code body} response field (the flat wire never reaches
+ * {@code getBody()}); the payload is read via {@code getBody()} and converted into the same
  * {@code SpaceInfo}/{@code SpaceListResponse} DTOs the legacy {@code MemoryClient} rendered, so stdout
- * is unchanged. Data-plane operations (session/message/memory search and retrieval, API-Key auth) are
+ * is unchanged. Space list calls the generated {@code listCoreSpacesInvoker} directly since 3.1.226
+ * declares {@code message_ttl_hours} on {@code CoreSpaceSummary}. Data-plane operations
+ * (session/message/memory search and retrieval, API-Key auth) are
  * not part of this group and remain untouched.</p>
  */
 @Command(
@@ -142,9 +142,13 @@ public class MemoryCommand implements Runnable {
         return body == null ? null : CliSupport.MAPPER.convertValue(body, SpaceInfo.class);
     }
 
-    /** Convert the supplemented list response into the legacy rendering DTO (spaces -> items). */
-    private static SpaceListResponse toSpaceListResponse(ListCoreSpacesResponseEx response) {
-        return CliSupport.MAPPER.convertValue(response, SpaceListResponse.class);
+    /**
+     * Convert the list response into the legacy rendering DTO (spaces -> items).
+     * Generated {@code CoreSpaceSummary} carries {@code OffsetDateTime}, so the conversion goes
+     * through the java.time-aware upstream mapper (see {@link CliSupport#convertUpstream}).
+     */
+    private static SpaceListResponse toSpaceListResponse(ListCoreSpacesResponse response) {
+        return CliSupport.convertUpstream(response, SpaceListResponse.class);
     }
 
     @Command(name = "create", mixinStandardHelpOptions = true, description = "Create a Memory Space")
@@ -267,9 +271,9 @@ public class MemoryCommand implements Runnable {
         @Override public void run() {
             try {
                 ControlPlaneClient control = new ControlPlaneClient(region, skipSsl);
-                ListCoreSpacesResponseEx response = control.invoke(
-                        new ListCoreSpacesRequest().withLimit(limit).withOffset(offset),
-                        ListCoreSpacesMeta.listCoreSpaces);
+                ListCoreSpacesResponse response = control.invoke("ListCoreSpaces",
+                        control.getSyncClient().listCoreSpacesInvoker(
+                                new ListCoreSpacesRequest().withLimit(limit).withOffset(offset)));
                 SpaceListResponse listResponse = toSpaceListResponse(response);
                 if (isJson(output)) {
                     CliSupport.printJson(listResponse);

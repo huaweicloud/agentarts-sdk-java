@@ -29,17 +29,18 @@ import java.util.UUID;
  * temporarily with the URN as a {@code String}.</p>
  *
  * <p>This is a standalone mirror, not a subclass: a subclass cannot change the parent field's type.
- * Only the field list of the generated 3.1.225 model is re-declared — {@code id},
+ * Only the field list of the generated 3.1.226 model is re-declared — {@code id},
  * {@code description}, {@code name}, {@code latest_version}, {@code created_at},
  * {@code agent_gateway_id}, {@code updated_at}, {@code workload_identity_urn}, {@code tags},
- * {@code arch}, {@code version_detail} (11 fields). The generated
- * {@link CoreRunAgentRuntime.ArchEnum}, {@link CoreRunTagItemResp} and {@link CoreRunRuntimeVersion}
+ * {@code arch}, {@code status}, {@code version_detail} (12 fields). The generated
+ * {@link CoreRunAgentRuntime.ArchEnum} / {@code StatusEnum}, {@link CoreRunTagItemResp} and
+ * {@link CoreRunRuntimeVersion}
  * types are reused as-is, so nothing else is forked. Unknown properties are ignored by the upstream
  * mapper ({@code FAIL_ON_UNKNOWN_PROPERTIES=false}).</p>
  *
  * <p>The name follows the generated {@link CoreRunAgentRuntime} model, which declares exactly these
- * 11 fields. {@code CreateCoreRuntimeResponse}, {@code UpdateCoreRuntimeResponse} and
- * {@code ShowCoreRuntimeResponse} declare the same 11 fields <em>directly on the response</em>
+ * 12 fields. {@code CreateCoreRuntimeResponse}, {@code UpdateCoreRuntimeResponse} and
+ * {@code ShowCoreRuntimeResponse} declare the same 12 fields <em>directly on the response</em>
  * (there is no {@code body} wrapper), so this mirror extends {@link SdkResponse} and
  * {@link CreateCoreRuntimeResponseEx} / {@link UpdateCoreRuntimeResponseEx} simply extend it. Each
  * generated class declares its own structurally identical {@code ArchEnum}; they all bind the same
@@ -99,6 +100,10 @@ public class CoreRunAgentRuntimeEx extends SdkResponse {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     @JsonProperty(value = "arch")
     private CoreRunAgentRuntime.ArchEnum arch;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @JsonProperty(value = "status")
+    private CoreRunAgentRuntime.StatusEnum status;
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     @JsonProperty(value = "version_detail")
@@ -232,6 +237,19 @@ public class CoreRunAgentRuntimeEx extends SdkResponse {
 
     public void setArch(CoreRunAgentRuntime.ArchEnum arch) {
         this.arch = arch;
+    }
+
+    public CoreRunAgentRuntimeEx withStatus(CoreRunAgentRuntime.StatusEnum status) {
+        this.status = status;
+        return this;
+    }
+
+    public CoreRunAgentRuntime.StatusEnum getStatus() {
+        return status;
+    }
+
+    public void setStatus(CoreRunAgentRuntime.StatusEnum status) {
+        this.status = status;
     }
 
     public CoreRunAgentRuntimeEx withVersionDetail(CoreRunRuntimeVersion versionDetail) {

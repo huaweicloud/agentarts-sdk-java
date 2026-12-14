@@ -25,9 +25,8 @@ import java.util.UUID;
  * {@code AgentArtsMeta.genForUpdateCoreRuntime()} exactly (same PUT
  * {@code /v1/core/runtimes/{runtime_id}}, same name and content type, same {@code runtime_id} path
  * field and {@code body} field, both {@code NON_NULL_NON_EMPTY}) and reuses the generated
- * {@link UpdateCoreRuntimeRequest} and {@link UpdateCoreRuntimeRequestBody}, so
- * {@link UpdateCoreRuntimeRequestBodyEx} and {@link UpdateCoreRunInvokeConfigEx} keep working
- * unchanged. It is executed by
+ * {@link UpdateCoreRuntimeRequest} and {@link UpdateCoreRuntimeRequestBody} directly. It is
+ * executed by
  * {@code ControlPlaneClient.getHcClient().syncInvokeHttp(request, updateCoreRuntime)}, i.e. the same
  * HcClient, credentials, endpoint and connection pool as the generated client. Field parity with the
  * generated definition is asserted by {@code SupplementSerializationTest}.</p>

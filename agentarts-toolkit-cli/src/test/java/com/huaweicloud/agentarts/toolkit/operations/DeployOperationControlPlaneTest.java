@@ -7,9 +7,7 @@ import com.huaweicloud.agentarts.sdk.controlplane.supplement.CreateCoreRuntimeMe
 import com.huaweicloud.agentarts.sdk.controlplane.supplement.CreateCoreRuntimeResponseEx;
 import com.huaweicloud.agentarts.sdk.controlplane.supplement.ListCoreRuntimesMeta;
 import com.huaweicloud.agentarts.sdk.controlplane.supplement.ListCoreRuntimesResponseEx;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.UpdateCoreRunInvokeConfigEx;
 import com.huaweicloud.agentarts.sdk.controlplane.supplement.UpdateCoreRuntimeMeta;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.UpdateCoreRuntimeRequestBodyEx;
 import com.huaweicloud.agentarts.sdk.controlplane.supplement.UpdateCoreRuntimeResponseEx;
 import com.huaweicloud.agentarts.sdk.core.config.AgentArtsConfig;
 import com.huaweicloud.agentarts.sdk.core.config.AgentArtsConfigList;
@@ -19,7 +17,9 @@ import com.huaweicloud.agentarts.sdk.core.config.RuntimeConfig;
 import com.huaweicloud.sdk.agentarts.v1.AgentArtsClient;
 import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreRuntimeRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimesRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreRunInvokeConfig;
 import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreRuntimeRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreRuntimeRequestBody;
 import com.huaweicloud.sdk.core.utils.JsonUtils;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -368,7 +368,7 @@ class DeployOperationControlPlaneTest {
     }
 
     @Test
-    void updateRequestStillCarriesEverySupplementedFieldOnTheWire() throws Exception {
+    void updateRequestSendsOnlyUpstreamDeclaredFields() throws Exception {
         writeConfig();
         UUID runtimeId = UUID.randomUUID();
         AgentArtsClient api = mock(AgentArtsClient.class);
@@ -386,15 +386,17 @@ class DeployOperationControlPlaneTest {
 
         ArgumentCaptor<UpdateCoreRuntimeRequest> captor = ArgumentCaptor.forClass(UpdateCoreRuntimeRequest.class);
         verify(m).invoke(captor.capture(), eq(UpdateCoreRuntimeMeta.updateCoreRuntime));
-        assertInstanceOf(UpdateCoreRuntimeRequestBodyEx.class, captor.getValue().getBody());
-        assertInstanceOf(UpdateCoreRunInvokeConfigEx.class, captor.getValue().getBody().getInvokeConfig());
+        assertInstanceOf(UpdateCoreRuntimeRequestBody.class, captor.getValue().getBody());
+        assertInstanceOf(UpdateCoreRunInvokeConfig.class, captor.getValue().getBody().getInvokeConfig());
 
         String json = JsonUtils.toJSON(captor.getValue().getBody());
-        assertTrue(json.contains("\"url_match_type\":\"ACCURATE_MATCH\""), json);
-        assertTrue(json.contains("\"file_transfer_config\":{\"enabled\":false}"), json);
-        assertTrue(json.contains("\"network_config\":{\"network_mode\":\"PUBLIC\"}"), json);
-        assertTrue(json.contains("\"agent_gateway_id\":\"" + GATEWAY_ID + "\""), json);
-        // The previous implementation never sent name/arch/identity_configuration; keep that.
+        assertTrue(json.contains("\"port\":8080"), json);
+        assertTrue(json.contains("\"protocol\":\"HTTP\""), json);
+        // Aligned with the upstream update definition: create-only fields are not sent.
+        assertFalse(json.contains("\"url_match_type\""), json);
+        assertFalse(json.contains("\"file_transfer_config\""), json);
+        assertFalse(json.contains("\"network_config\""), json);
+        assertFalse(json.contains("\"agent_gateway_id\""), json);
         assertFalse(json.contains("\"name\""), json);
         assertFalse(json.contains("\"arch\""), json);
         assertFalse(json.contains("\"identity_configuration\""), json);

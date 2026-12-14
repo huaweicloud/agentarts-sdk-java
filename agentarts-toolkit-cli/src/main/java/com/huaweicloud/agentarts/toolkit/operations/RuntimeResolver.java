@@ -106,10 +106,13 @@ public final class RuntimeResolver {
      * agentId → agentName → configKey, then read
      * {@code version_detail.invoke_config.access_endpoint}.</p>
      *
-     * <p>{@code access_endpoint} is not in the generated response model yet, so the read uses the
-     * temporary {@link CoreRuntimeAccessEndpointResponse} supplement bound to its own
-     * {@code HttpRequestDef}. It still runs on {@link ControlPlaneClient}'s shared HcClient. Delete
-     * the supplement and call {@code showCoreRuntime} once upstream releases the field.</p>
+     * <p>Upstream 3.1.226 declares the top-level {@code access_endpoint}, but the full generated
+     * response still cannot be bound: {@code workload_identity_urn} is typed {@code UUID} while the
+     * service returns a URN string (U6). The read therefore uses the temporary
+     * {@link CoreRuntimeAccessEndpointResponse} supplement (top-level field preferred, nested wire
+     * field as fallback) bound to its own {@code HttpRequestDef}. It still runs on
+     * {@link ControlPlaneClient}'s shared HcClient. Delete the supplement and call
+     * {@code showCoreRuntime} once upstream types {@code workload_identity_urn} as a string.</p>
      */
     private static String discoverAccessEndpoint(String agentName, String configKey,
                                                   String agentId, String region,
@@ -137,9 +140,9 @@ public final class RuntimeResolver {
     }
 
     /**
-     * Same lookup the migrated {@link DestroyOperation} uses: the generated Java
-     * {@code ListCoreRuntimesRequest} has no {@code match_type} parameter (unlike Python), so list
-     * with the previous paging window and match the name exactly client-side.
+     * Same lookup the migrated {@link DestroyOperation} uses: list with the previous paging window
+     * and match the name exactly client-side (parity with the legacy behaviour; the request gained
+     * {@code match_type} in 3.1.226 but the CLI does not rely on it).
      *
      * <p>The list call goes through the temporary U6 supplement on the shared HcClient: the
      * generated item types {@code workload_identity_urn} as UUID, which fails deserialization for

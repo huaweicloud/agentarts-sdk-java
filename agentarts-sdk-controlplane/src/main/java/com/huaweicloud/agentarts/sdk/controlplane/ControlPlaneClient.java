@@ -151,9 +151,9 @@ public class ControlPlaneClient {
     }
 
     /**
-     * Supplement path: builds a {@link SyncInvoker} on the shared HcClient for a request definition
-     * upstream has not generated yet, then applies the same retry policy and failure logging as
-     * {@link #invoke(String, SyncInvoker)}. The operation name is taken from {@code meta.getName()}.
+     * Invokes a request through an explicit {@link HttpRequestDef} on the shared HcClient, applying
+     * the same retry policy and failure logging as {@link #invoke(String, SyncInvoker)}. The
+     * operation name is taken from {@code meta.getName()}.
      */
     public <R, S> S invoke(R request, HttpRequestDef<R, S> meta) {
         return invoke(meta.getName(), new SyncInvoker<>(request, meta, hcClient));
@@ -224,13 +224,9 @@ public class ControlPlaneClient {
      * The HcClient shared with {@link #getSyncClient()} — same credentials, endpoint, timeouts and
      * connection pool.
      *
-     * <p>Exposed for the temporary supplements in
-     * {@link com.huaweicloud.agentarts.sdk.controlplane.supplement}: a response field that upstream
-     * has not released yet cannot be read through a generated method, because {@code AgentArtsMeta}
-     * pins the response type. Such calls go through {@link #invoke(Object, HttpRequestDef)}, which
-     * builds a {@code SyncInvoker} on this same HcClient and applies retry plus failure logging,
-     * instead of building a second client. Once upstream releases the fields, callers should move
-     * back to the generated methods and this accessor can be dropped.</p>
+     * <p>Exposed so SDK internals can invoke custom request definitions through
+     * {@link #invoke(Object, HttpRequestDef)} without building a second client. Ordinary callers
+     * should use the generated methods.</p>
      */
     public HcClient getHcClient() {
         return hcClient;

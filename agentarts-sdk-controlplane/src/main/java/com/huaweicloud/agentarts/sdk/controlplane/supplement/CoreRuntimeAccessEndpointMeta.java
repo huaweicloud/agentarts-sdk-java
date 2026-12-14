@@ -13,11 +13,14 @@ import java.util.UUID;
  * TEMPORARY SUPPLEMENT — request definition binding {@code ShowCoreRuntime} to
  * {@link CoreRuntimeAccessEndpointResponse}.
  *
- * <p>Upstream has not yet released {@code version_detail.invoke_config.access_endpoint}, and the
- * generated {@code AgentArtsMeta.genForShowCoreRuntime()} pins the response type to
- * {@code ShowCoreRuntimeResponse}. A response subclass therefore cannot be used: the only way to
- * read the missing field is a custom {@code HttpRequestDef}. Because this change must go to test
- * (转测) before upstream catches up, that definition is supplied here temporarily.</p>
+ * <p>Upstream 3.1.226 declares the top-level {@code access_endpoint}, but
+ * {@code ShowCoreRuntimeResponse.workload_identity_urn} is still typed {@code UUID} while the
+ * service returns a URN string (U6), so the full generated response fails to deserialize for any
+ * runtime that has one. The generated {@code AgentArtsMeta.genForShowCoreRuntime()} pins the
+ * response type, and a response subclass cannot be used because it would never be instantiated;
+ * the only way to read just the endpoint is a custom {@code HttpRequestDef}. Because this change
+ * must go to test (转测) before upstream catches up, that definition is supplied here
+ * temporarily.</p>
  *
  * <p>This still goes through {@code ControlPlaneClient}: the definition mirrors
  * {@code AgentArtsMeta.genForShowCoreRuntime()} exactly (same GET uri, same {@code runtime_id} path
@@ -27,7 +30,7 @@ import java.util.UUID;
  * i.e. the same HcClient, credentials, endpoint and connection pool as the generated client.</p>
  *
  * <p>DELETE THIS CLASS and call the generated {@code AgentArtsClient.showCoreRuntime} once upstream
- * adds {@code access_endpoint} to {@code CoreRunInvokeConfigResp}.</p>
+ * types {@code workload_identity_urn} as a string.</p>
  */
 public final class CoreRuntimeAccessEndpointMeta {
 

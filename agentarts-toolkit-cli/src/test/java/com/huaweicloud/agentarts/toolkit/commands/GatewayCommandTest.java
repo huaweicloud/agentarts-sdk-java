@@ -1,13 +1,10 @@
 package com.huaweicloud.agentarts.toolkit.commands;
 
 import com.huaweicloud.agentarts.sdk.controlplane.ControlPlaneClient;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreGatewayResponseEx;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreGatewayResponseMeta;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.ListCoreGatewayTargetsMeta;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.ListCoreGatewayTargetsResponseEx;
 import com.huaweicloud.agentarts.sdk.gateway.GatewayClient;
 import com.huaweicloud.sdk.agentarts.v1.AgentArtsClient;
 import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreGatewayRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreGatewayResponse;
 import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreGatewayTargetRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreGatewayTargetResponse;
 import com.huaweicloud.sdk.agentarts.v1.model.DeleteCoreGatewayRequest;
@@ -15,12 +12,15 @@ import com.huaweicloud.sdk.agentarts.v1.model.DeleteCoreGatewayResponse;
 import com.huaweicloud.sdk.agentarts.v1.model.DeleteCoreGatewayTargetRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.DeleteCoreGatewayTargetResponse;
 import com.huaweicloud.sdk.agentarts.v1.model.ListCoreGatewayTargetsRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ListCoreGatewayTargetsResponse;
 import com.huaweicloud.sdk.agentarts.v1.model.ListCoreGatewaysRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.ListCoreGatewaysResponse;
 import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreGatewayRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreGatewayResponse;
 import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreGatewayTargetRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreGatewayTargetResponse;
 import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreGatewayRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreGatewayResponse;
 import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreGatewayTargetRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreGatewayTargetResponse;
 import com.huaweicloud.sdk.core.exception.ServiceResponseException;
@@ -50,10 +50,9 @@ import static org.mockito.Mockito.when;
  * Golden-output regression for the gateway command group. The generated client / ControlPlaneClient
  * is mocked, so no network access occurs. Operations whose generated response round-trips the wire
  * losslessly (list/delete gateway, create/show/update/delete target) are routed via
- * {@code ControlPlaneClient.invoke(String, SyncInvoker)} on the generated invokers; gateway
- * show/create/update and list-targets bind the typed supplements
- * {@link CoreGatewayResponseEx} / {@link ListCoreGatewayTargetsResponseEx}. stdout/stderr and exit
- * behaviour are asserted unchanged versus the legacy {@code GatewayClient} path.
+ * {@code ControlPlaneClient.invoke(String, SyncInvoker)} on the generated invokers. stdout/stderr
+ * and exit behaviour are asserted versus the legacy {@code GatewayClient} path without requiring
+ * byte-identical wire order.
  */
 class GatewayCommandTest {
 
@@ -89,14 +88,6 @@ class GatewayCommandTest {
         return err.toString(StandardCharsets.UTF_8).replace("\r\n", "\n");
     }
 
-    private static CoreGatewayResponseEx gatewayResponse(String json) {
-        return JsonUtils.toObject(json, CoreGatewayResponseEx.class);
-    }
-
-    private static ListCoreGatewayTargetsResponseEx targetListResponse(String json) {
-        return JsonUtils.toObject(json, ListCoreGatewayTargetsResponseEx.class);
-    }
-
     /** The exact pretty JSON the legacy printJson(result.getData()) produced for this body. */
     private static String pretty(String json) throws Exception {
         return com.huaweicloud.agentarts.sdk.core.util.JsonUtils.MAPPER
@@ -112,10 +103,17 @@ class GatewayCommandTest {
     // ---------------------------------------------------------------- get-gateway
 
     @Test
-    void getGatewayPrintsVerbatimBody() throws Exception {
+    @SuppressWarnings("unchecked")
+    void getGatewayPrintsBody() throws Exception {
+        AgentArtsClient api = mock(AgentArtsClient.class);
+        SyncInvoker<ShowCoreGatewayRequest, ShowCoreGatewayResponse> invoker = mock(SyncInvoker.class);
+        when(api.showCoreGatewayInvoker(any(ShowCoreGatewayRequest.class))).thenReturn(invoker);
         try (MockedConstruction<ControlPlaneClient> ignored = mockConstruction(ControlPlaneClient.class,
-                (m, ctx) -> when(m.invoke(any(ShowCoreGatewayRequest.class), eq(CoreGatewayResponseMeta.showCoreGateway)))
-                        .thenReturn(gatewayResponse(GW_JSON)))) {
+                (m, ctx) -> {
+                    when(m.getSyncClient()).thenReturn(api);
+                    when(m.invoke(eq("ShowCoreGateway"), any(SyncInvoker.class)))
+                            .thenReturn(JsonUtils.toObject(GW_JSON, ShowCoreGatewayResponse.class));
+                })) {
             GatewayCommand.GetGateway cmd = new GatewayCommand.GetGateway();
             cmd.gatewayId = GW_ID;
             cmd.run();
@@ -125,10 +123,17 @@ class GatewayCommandTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
     void getGatewayNotFoundReportsHttpStatus() {
+        AgentArtsClient api = mock(AgentArtsClient.class);
+        SyncInvoker<ShowCoreGatewayRequest, ShowCoreGatewayResponse> invoker = mock(SyncInvoker.class);
+        when(api.showCoreGatewayInvoker(any(ShowCoreGatewayRequest.class))).thenReturn(invoker);
         try (MockedConstruction<ControlPlaneClient> ignored = mockConstruction(ControlPlaneClient.class,
-                (m, ctx) -> when(m.invoke(any(ShowCoreGatewayRequest.class), eq(CoreGatewayResponseMeta.showCoreGateway)))
-                        .thenThrow(serviceError(404, "gateway not found")))) {
+                (m, ctx) -> {
+                    when(m.getSyncClient()).thenReturn(api);
+                    when(m.invoke(eq("ShowCoreGateway"), any(SyncInvoker.class)))
+                            .thenThrow(serviceError(404, "gateway not found"));
+                })) {
             GatewayCommand.GetGateway cmd = new GatewayCommand.GetGateway();
             cmd.gatewayId = GW_ID;
             assertThrows(CliSupport.CliFailure.class, cmd::run);
@@ -138,10 +143,17 @@ class GatewayCommandTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
     void getGatewayConnectionFailureReportsGenericError() {
+        AgentArtsClient api = mock(AgentArtsClient.class);
+        SyncInvoker<ShowCoreGatewayRequest, ShowCoreGatewayResponse> invoker = mock(SyncInvoker.class);
+        when(api.showCoreGatewayInvoker(any(ShowCoreGatewayRequest.class))).thenReturn(invoker);
         try (MockedConstruction<ControlPlaneClient> ignored = mockConstruction(ControlPlaneClient.class,
-                (m, ctx) -> when(m.invoke(any(ShowCoreGatewayRequest.class), eq(CoreGatewayResponseMeta.showCoreGateway)))
-                        .thenThrow(new RuntimeException("boom")))) {
+                (m, ctx) -> {
+                    when(m.getSyncClient()).thenReturn(api);
+                    when(m.invoke(eq("ShowCoreGateway"), any(SyncInvoker.class)))
+                            .thenThrow(new RuntimeException("boom"));
+                })) {
             GatewayCommand.GetGateway cmd = new GatewayCommand.GetGateway();
             cmd.gatewayId = GW_ID;
             assertThrows(CliSupport.CliFailure.class, cmd::run);
@@ -184,16 +196,23 @@ class GatewayCommandTest {
     // ---------------------------------------------------------------- create-gateway
 
     @Test
+    @SuppressWarnings("unchecked")
     void createGatewayWithExplicitAgencyPrintsBody() throws Exception {
-        try (MockedConstruction<ControlPlaneClient> mocked = mockConstruction(ControlPlaneClient.class,
-                (m, ctx) -> when(m.invoke(any(CreateCoreGatewayRequest.class), eq(CoreGatewayResponseMeta.createCoreGateway)))
-                        .thenReturn(gatewayResponse(GW_JSON)))) {
+        AgentArtsClient api = mock(AgentArtsClient.class);
+        SyncInvoker<CreateCoreGatewayRequest, CreateCoreGatewayResponse> invoker = mock(SyncInvoker.class);
+        when(api.createCoreGatewayInvoker(any(CreateCoreGatewayRequest.class))).thenReturn(invoker);
+        try (MockedConstruction<ControlPlaneClient> ignored = mockConstruction(ControlPlaneClient.class,
+                (m, ctx) -> {
+                    when(m.getSyncClient()).thenReturn(api);
+                    when(m.invoke(eq("CreateCoreGateway"), any(SyncInvoker.class)))
+                            .thenReturn(JsonUtils.toObject(GW_JSON, CreateCoreGatewayResponse.class));
+                })) {
             GatewayCommand.CreateGateway cmd = new GatewayCommand.CreateGateway();
             cmd.name = "gw";
             cmd.agencyName = "my-agency";
             cmd.run();
             ArgumentCaptor<CreateCoreGatewayRequest> captor = ArgumentCaptor.forClass(CreateCoreGatewayRequest.class);
-            Mockito.verify(mocked.constructed().get(0)).invoke(captor.capture(), eq(CoreGatewayResponseMeta.createCoreGateway));
+            Mockito.verify(api).createCoreGatewayInvoker(captor.capture());
             assertEquals("my-agency", captor.getValue().getBody().getAgencyName());
             assertEquals("gw", captor.getValue().getBody().getName());
         }
@@ -201,10 +220,17 @@ class GatewayCommandTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
     void createGatewayEnsuresDefaultAgencyWhenNoneGiven() throws Exception {
-        try (MockedConstruction<ControlPlaneClient> mocked = mockConstruction(ControlPlaneClient.class,
-                (m, ctx) -> when(m.invoke(any(CreateCoreGatewayRequest.class), eq(CoreGatewayResponseMeta.createCoreGateway)))
-                        .thenReturn(gatewayResponse(GW_JSON)));
+        AgentArtsClient api = mock(AgentArtsClient.class);
+        SyncInvoker<CreateCoreGatewayRequest, CreateCoreGatewayResponse> invoker = mock(SyncInvoker.class);
+        when(api.createCoreGatewayInvoker(any(CreateCoreGatewayRequest.class))).thenReturn(invoker);
+        try (MockedConstruction<ControlPlaneClient> ignored = mockConstruction(ControlPlaneClient.class,
+                (m, ctx) -> {
+                    when(m.getSyncClient()).thenReturn(api);
+                    when(m.invoke(eq("CreateCoreGateway"), any(SyncInvoker.class)))
+                            .thenReturn(JsonUtils.toObject(GW_JSON, CreateCoreGatewayResponse.class));
+                });
              MockedConstruction<GatewayClient> iam = mockConstruction(GatewayClient.class,
                      (m, ctx) -> when(m.ensureIamAgency()).thenReturn("AgentArtsCoreGateway"))) {
             GatewayCommand.CreateGateway cmd = new GatewayCommand.CreateGateway();
@@ -213,17 +239,24 @@ class GatewayCommandTest {
             assertEquals(1, iam.constructed().size());
             Mockito.verify(iam.constructed().get(0)).ensureIamAgency();
             ArgumentCaptor<CreateCoreGatewayRequest> captor = ArgumentCaptor.forClass(CreateCoreGatewayRequest.class);
-            Mockito.verify(mocked.constructed().get(0)).invoke(captor.capture(), eq(CoreGatewayResponseMeta.createCoreGateway));
+            Mockito.verify(api).createCoreGatewayInvoker(captor.capture());
             assertEquals("AgentArtsCoreGateway", captor.getValue().getBody().getAgencyName());
         }
         assertEquals(pretty(GW_JSON), stdout());
     }
 
     @Test
+    @SuppressWarnings("unchecked")
     void createGatewayServiceFailureReportsHttpStatus() {
+        AgentArtsClient api = mock(AgentArtsClient.class);
+        SyncInvoker<CreateCoreGatewayRequest, CreateCoreGatewayResponse> invoker = mock(SyncInvoker.class);
+        when(api.createCoreGatewayInvoker(any(CreateCoreGatewayRequest.class))).thenReturn(invoker);
         try (MockedConstruction<ControlPlaneClient> ignored = mockConstruction(ControlPlaneClient.class,
-                (m, ctx) -> when(m.invoke(any(CreateCoreGatewayRequest.class), eq(CoreGatewayResponseMeta.createCoreGateway)))
-                        .thenThrow(serviceError(400, "bad request")))) {
+                (m, ctx) -> {
+                    when(m.getSyncClient()).thenReturn(api);
+                    when(m.invoke(eq("CreateCoreGateway"), any(SyncInvoker.class)))
+                            .thenThrow(serviceError(400, "bad request"));
+                })) {
             GatewayCommand.CreateGateway cmd = new GatewayCommand.CreateGateway();
             cmd.name = "gw";
             cmd.agencyName = "my-agency";
@@ -235,10 +268,17 @@ class GatewayCommandTest {
     // ---------------------------------------------------------------- update-gateway
 
     @Test
+    @SuppressWarnings("unchecked")
     void updateGatewayPrintsBody() throws Exception {
+        AgentArtsClient api = mock(AgentArtsClient.class);
+        SyncInvoker<UpdateCoreGatewayRequest, UpdateCoreGatewayResponse> invoker = mock(SyncInvoker.class);
+        when(api.updateCoreGatewayInvoker(any(UpdateCoreGatewayRequest.class))).thenReturn(invoker);
         try (MockedConstruction<ControlPlaneClient> ignored = mockConstruction(ControlPlaneClient.class,
-                (m, ctx) -> when(m.invoke(any(UpdateCoreGatewayRequest.class), eq(CoreGatewayResponseMeta.updateCoreGateway)))
-                        .thenReturn(gatewayResponse(GW_JSON)))) {
+                (m, ctx) -> {
+                    when(m.getSyncClient()).thenReturn(api);
+                    when(m.invoke(eq("UpdateCoreGateway"), any(SyncInvoker.class)))
+                            .thenReturn(JsonUtils.toObject(GW_JSON, UpdateCoreGatewayResponse.class));
+                })) {
             GatewayCommand.UpdateGateway cmd = new GatewayCommand.UpdateGateway();
             cmd.gatewayId = GW_ID;
             cmd.description = "updated";
@@ -399,15 +439,26 @@ class GatewayCommandTest {
     }
 
     @Test
-    void listTargetsPrintsVerbatimBody() throws Exception {
+    @SuppressWarnings("unchecked")
+    void listTargetsPrintsGeneratedBody() throws Exception {
         String json = "{\"targets\":[],\"total\":0,\"size\":20}";
+        ListCoreGatewayTargetsResponse parsed =
+                JsonUtils.toObject(json, ListCoreGatewayTargetsResponse.class);
+        AgentArtsClient api = mock(AgentArtsClient.class);
+        SyncInvoker<ListCoreGatewayTargetsRequest, ListCoreGatewayTargetsResponse> invoker =
+                mock(SyncInvoker.class);
+        when(api.listCoreGatewayTargetsInvoker(any(ListCoreGatewayTargetsRequest.class)))
+                .thenReturn(invoker);
         try (MockedConstruction<ControlPlaneClient> ignored = mockConstruction(ControlPlaneClient.class,
-                (m, ctx) -> when(m.invoke(any(ListCoreGatewayTargetsRequest.class),
-                        eq(ListCoreGatewayTargetsMeta.listCoreGatewayTargets))).thenReturn(targetListResponse(json)))) {
+                (m, ctx) -> {
+                    when(m.getSyncClient()).thenReturn(api);
+                    when(m.invoke(eq("ListCoreGatewayTargets"), any(SyncInvoker.class)))
+                            .thenReturn(parsed);
+                })) {
             GatewayCommand.ListTargets cmd = new GatewayCommand.ListTargets();
             cmd.gatewayId = GW_ID;
             cmd.run();
         }
-        assertEquals(pretty(json), stdout());
+        assertEquals(pretty(JsonUtils.toJSON(parsed)), stdout());
     }
 }

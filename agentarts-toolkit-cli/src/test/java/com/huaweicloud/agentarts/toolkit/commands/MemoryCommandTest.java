@@ -5,8 +5,6 @@ import com.huaweicloud.agentarts.sdk.controlplane.ControlPlaneClient;
 import com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreSpaceBodyMeta;
 import com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreSpaceEx;
 import com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreSpaceResponseEx;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.ListCoreSpacesMeta;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.ListCoreSpacesResponseEx;
 import com.huaweicloud.agentarts.sdk.memory.model.SpaceInfo;
 import com.huaweicloud.agentarts.sdk.memory.model.SpaceListResponse;
 import com.huaweicloud.sdk.agentarts.v1.AgentArtsClient;
@@ -16,6 +14,7 @@ import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreSpaceRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.DeleteCoreSpaceRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.DeleteCoreSpaceResponse;
 import com.huaweicloud.sdk.agentarts.v1.model.ListCoreSpacesRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ListCoreSpacesResponse;
 import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreSpaceRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreSpaceRequest;
 import com.huaweicloud.sdk.core.exception.ServiceResponseException;
@@ -45,10 +44,11 @@ import static org.mockito.Mockito.when;
 /**
  * Golden-output regression for the memory command group. ControlPlaneClient is mocked (no network).
  * API-key creation and deletion call the generated invokers via
- * {@code ControlPlaneClient.invoke(String, SyncInvoker)}; space show/create/update and list bind the
- * typed supplements ({@link CoreSpaceResponseEx}/{@link CoreSpaceEx}, {@link ListCoreSpacesResponseEx})
- * whose payload is read via {@code getBody()} and converted into the legacy {@code SpaceInfo} /
- * {@code SpaceListResponse} DTOs, so stdout is unchanged. Data-plane operations are out of scope.
+ * {@code ControlPlaneClient.invoke(String, SyncInvoker)}; space show/create/update bind the typed
+ * supplements ({@link CoreSpaceResponseEx}/{@link CoreSpaceEx}) whose payload is read via
+ * {@code getBody()} and converted into the legacy {@code SpaceInfo} / {@code SpaceListResponse}
+ * DTOs, so stdout is unchanged. Space list uses the generated {@code listCoreSpacesInvoker}.
+ * Data-plane operations are out of scope.
  */
 class MemoryCommandTest {
 
@@ -88,8 +88,8 @@ class MemoryCommandTest {
         return new CoreSpaceResponseEx().withBody(JsonUtils.toObject(json, CoreSpaceEx.class));
     }
 
-    private static ListCoreSpacesResponseEx spaceListResponse(String json) {
-        return JsonUtils.toObject(json, ListCoreSpacesResponseEx.class);
+    private static ListCoreSpacesResponse spaceListResponse(String json) {
+        return JsonUtils.toObject(json, ListCoreSpacesResponse.class);
     }
 
     private static ServiceResponseException serviceError(int status, String msg) {
@@ -221,11 +221,19 @@ class MemoryCommandTest {
     // ---------------------------------------------------------------- list
 
     @Test
+    @SuppressWarnings("unchecked")
     void listSpacesTableOutput() {
-        String json = "{\"spaces\":[{\"id\":\"" + SPACE_ID + "\",\"status\":\"ACTIVE\"}],\"total\":1,\"size\":20,\"offset\":0}";
+        String json = "{\"spaces\":[{\"id\":\"" + SPACE_ID + "\",\"status\":\"ACTIVE\","
+                + "\"created_at\":\"2026-10-27T16:07:43.304527+08:00\"}],\"total\":1,\"size\":20,\"offset\":0}";
+        AgentArtsClient api = mock(AgentArtsClient.class);
+        SyncInvoker<ListCoreSpacesRequest, ListCoreSpacesResponse> listInvoker = mock(SyncInvoker.class);
+        when(api.listCoreSpacesInvoker(any(ListCoreSpacesRequest.class))).thenReturn(listInvoker);
         try (MockedConstruction<ControlPlaneClient> ignored = mockConstruction(ControlPlaneClient.class,
-                (m, ctx) -> when(m.invoke(any(ListCoreSpacesRequest.class), eq(ListCoreSpacesMeta.listCoreSpaces)))
-                        .thenReturn(spaceListResponse(json)))) {
+                (m, ctx) -> {
+                    when(m.getSyncClient()).thenReturn(api);
+                    when(m.invoke(eq("ListCoreSpaces"), any(SyncInvoker.class)))
+                            .thenReturn(spaceListResponse(json));
+                })) {
             MemoryCommand.List cmd = new MemoryCommand.List();
             cmd.limit = 20;
             cmd.offset = 0;
@@ -236,10 +244,17 @@ class MemoryCommandTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
     void listSpacesFailureReportsError() {
+        AgentArtsClient api = mock(AgentArtsClient.class);
+        SyncInvoker<ListCoreSpacesRequest, ListCoreSpacesResponse> listInvoker = mock(SyncInvoker.class);
+        when(api.listCoreSpacesInvoker(any(ListCoreSpacesRequest.class))).thenReturn(listInvoker);
         try (MockedConstruction<ControlPlaneClient> ignored = mockConstruction(ControlPlaneClient.class,
-                (m, ctx) -> when(m.invoke(any(ListCoreSpacesRequest.class), eq(ListCoreSpacesMeta.listCoreSpaces)))
-                        .thenThrow(new RuntimeException("boom")))) {
+                (m, ctx) -> {
+                    when(m.getSyncClient()).thenReturn(api);
+                    when(m.invoke(eq("ListCoreSpaces"), any(SyncInvoker.class)))
+                            .thenThrow(new RuntimeException("boom"));
+                })) {
             MemoryCommand.List cmd = new MemoryCommand.List();
             cmd.output = "table";
             assertThrows(CliSupport.CliFailure.class, cmd::run);
@@ -374,12 +389,12 @@ class MemoryCommandTest {
         assertEquals(printJsonExpected(legacy), printJsonExpected(converted));
     }
 
-    /** The list supplement must keep the real message_ttl_hours (the generated summary drops it). */
+    /** The generated list path must keep the real message_ttl_hours (3.1.226 declares it). */
     @Test
-    void spaceListSupplementPreservesMessageTtlHours() {
+    void generatedSpaceListPreservesMessageTtlHours() {
         String wire = "{\"spaces\":[{\"id\":\"" + SPACE_ID + "\",\"status\":\"running\","
                 + "\"message_ttl_hours\":2160,\"message_ttl_days\":90}],\"size\":1,\"total\":1}";
-        ListCoreSpacesResponseEx response = JsonUtils.toObject(wire, ListCoreSpacesResponseEx.class);
+        ListCoreSpacesResponse response = JsonUtils.toObject(wire, ListCoreSpacesResponse.class);
         SpaceListResponse dto = com.huaweicloud.agentarts.sdk.core.util.JsonUtils.MAPPER
                 .convertValue(response, SpaceListResponse.class);
 

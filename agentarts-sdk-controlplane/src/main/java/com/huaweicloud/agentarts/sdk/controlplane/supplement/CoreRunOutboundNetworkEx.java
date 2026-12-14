@@ -22,9 +22,9 @@ import java.io.IOException;
  * {@code _serialize_without_empty_vpc_config}.</p>
  *
  * <p>This still goes through {@code ControlPlaneClient}: the class extends the generated model, so
- * {@code CreateCoreRuntimeRequestBody.withNetworkConfig(CoreRunOutboundNetwork)} and the temporary
- * {@link UpdateCoreRuntimeRequestBodyEx#withNetworkConfig(CoreRunOutboundNetwork)} accept it as-is,
- * and the generated client serializes it with the shared upstream HcClient. The upstream mapper
+ * {@code CreateCoreRuntimeRequestBody.withNetworkConfig(CoreRunOutboundNetwork)} accepts it as-is,
+ * and the generated client serializes it with the shared upstream HcClient. Update requests no
+ * longer carry {@code network_config} (aligned with the upstream update definition). The upstream mapper
  * has no {@code USE_STATIC_TYPING}, so Jackson honours the {@code @JsonSerialize} on the runtime
  * subclass (asserted by {@code SupplementSerializationTest}). The serializer delegates to the
  * generated parent's own bean serializer for a sanitized copy, so a configured {@code vpc_config}

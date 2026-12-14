@@ -7,6 +7,8 @@ import com.huaweicloud.sdk.core.http.HttpMethod;
 import com.huaweicloud.sdk.core.http.HttpRequestDef;
 import com.huaweicloud.sdk.core.http.LocationType;
 
+import java.util.List;
+
 /**
  * TEMPORARY SUPPLEMENT — request definition binding {@code ListCoreRuntimes} to
  * {@link ListCoreRuntimesResponseEx} (U6).
@@ -20,8 +22,10 @@ import com.huaweicloud.sdk.core.http.LocationType;
  * temporarily.</p>
  *
  * <p>This still goes through {@code ControlPlaneClient}: the definition mirrors
- * {@code AgentArtsMeta.genForListCoreRuntimes()} exactly (same GET uri, same four query fields
- * {@code runtime_ids}/{@code name}/{@code offset}/{@code limit}, all {@code NULL_IGNORE}) and
+ * {@code AgentArtsMeta.genForListCoreRuntimes()} exactly (same GET uri, same query fields
+ * {@code runtime_ids}/{@code name}/{@code offset}/{@code limit} plus the 3.1.226 tag filters
+ * {@code tag_key_exists}/{@code tag_key_matches}/{@code tag_value_matches}/{@code tag_match_policy}
+ * and {@code match_type}, all {@code NULL_IGNORE}) and
  * reuses the generated {@link ListCoreRuntimesRequest}. It is executed by
  * {@code ControlPlaneClient.getHcClient().syncInvokeHttp(request, listCoreRuntimes)}, i.e. the same
  * HcClient, credentials, endpoint and connection pool as the generated client. Field parity with
@@ -68,6 +72,34 @@ public final class ListCoreRuntimesMeta {
                 FieldExistence.NULL_IGNORE,
                 TypeCasts.uncheckedConversion(Integer.class),
                 f -> f.withMarshaller(ListCoreRuntimesRequest::getLimit, ListCoreRuntimesRequest::setLimit));
+        builder.<List<String>>withRequestField("tag_key_exists",
+                LocationType.Query,
+                FieldExistence.NULL_IGNORE,
+                TypeCasts.uncheckedConversion(List.class),
+                f -> f.withMarshaller(ListCoreRuntimesRequest::getTagKeyExists, ListCoreRuntimesRequest::setTagKeyExists));
+        builder.<List<String>>withRequestField("tag_key_matches",
+                LocationType.Query,
+                FieldExistence.NULL_IGNORE,
+                TypeCasts.uncheckedConversion(List.class),
+                f -> f.withMarshaller(ListCoreRuntimesRequest::getTagKeyMatches,
+                        ListCoreRuntimesRequest::setTagKeyMatches));
+        builder.<List<String>>withRequestField("tag_value_matches",
+                LocationType.Query,
+                FieldExistence.NULL_IGNORE,
+                TypeCasts.uncheckedConversion(List.class),
+                f -> f.withMarshaller(ListCoreRuntimesRequest::getTagValueMatches,
+                        ListCoreRuntimesRequest::setTagValueMatches));
+        builder.<ListCoreRuntimesRequest.TagMatchPolicyEnum>withRequestField("tag_match_policy",
+                LocationType.Query,
+                FieldExistence.NULL_IGNORE,
+                TypeCasts.uncheckedConversion(ListCoreRuntimesRequest.TagMatchPolicyEnum.class),
+                f -> f.withMarshaller(ListCoreRuntimesRequest::getTagMatchPolicy,
+                        ListCoreRuntimesRequest::setTagMatchPolicy));
+        builder.<ListCoreRuntimesRequest.MatchTypeEnum>withRequestField("match_type",
+                LocationType.Query,
+                FieldExistence.NULL_IGNORE,
+                TypeCasts.uncheckedConversion(ListCoreRuntimesRequest.MatchTypeEnum.class),
+                f -> f.withMarshaller(ListCoreRuntimesRequest::getMatchType, ListCoreRuntimesRequest::setMatchType));
 
         // response
 

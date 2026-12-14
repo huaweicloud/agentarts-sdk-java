@@ -24,11 +24,12 @@ import java.util.UUID;
  * {@code String}.</p>
  *
  * <p>This is a standalone mirror, not a subclass: a subclass cannot change the parent field's
- * type. Only the field list of the generated 3.1.225 model is re-declared (id, description, name,
- * latest_version, created_at, agent_gateway_id, updated_at, workload_identity_urn, tags, arch);
- * the generated nested {@link CoreRunAgentRuntimeBasic.ArchEnum} and {@link CoreRunTagItemResp}
- * types are reused as-is, so nothing else is forked. Unknown properties are ignored by the
- * upstream mapper ({@code FAIL_ON_UNKNOWN_PROPERTIES=false}).</p>
+ * type. Only the field list of the generated 3.1.226 model is re-declared (id, description, name,
+ * latest_version, created_at, agent_gateway_id, updated_at, workload_identity_urn, tags, arch,
+ * status); the generated nested {@link CoreRunAgentRuntimeBasic.ArchEnum} /
+ * {@code StatusEnum} and {@link CoreRunTagItemResp} types are reused as-is, so nothing else is
+ * forked. Unknown properties are ignored by the upstream mapper
+ * ({@code FAIL_ON_UNKNOWN_PROPERTIES=false}).</p>
  *
  * <p>This still goes through {@code ControlPlaneClient}: a response subclass would never be
  * instantiated because {@code AgentArtsMeta} pins the response type, so this item is carried by
@@ -82,6 +83,10 @@ public class CoreRunAgentRuntimeBasicEx {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     @JsonProperty(value = "arch")
     private CoreRunAgentRuntimeBasic.ArchEnum arch;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @JsonProperty(value = "status")
+    private CoreRunAgentRuntimeBasic.StatusEnum status;
 
     public CoreRunAgentRuntimeBasicEx withId(UUID id) {
         this.id = id;
@@ -211,5 +216,18 @@ public class CoreRunAgentRuntimeBasicEx {
 
     public void setArch(CoreRunAgentRuntimeBasic.ArchEnum arch) {
         this.arch = arch;
+    }
+
+    public CoreRunAgentRuntimeBasicEx withStatus(CoreRunAgentRuntimeBasic.StatusEnum status) {
+        this.status = status;
+        return this;
+    }
+
+    public CoreRunAgentRuntimeBasic.StatusEnum getStatus() {
+        return status;
+    }
+
+    public void setStatus(CoreRunAgentRuntimeBasic.StatusEnum status) {
+        this.status = status;
     }
 }

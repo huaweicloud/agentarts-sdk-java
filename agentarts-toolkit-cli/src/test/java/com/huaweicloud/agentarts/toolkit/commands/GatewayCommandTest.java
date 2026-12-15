@@ -1,6 +1,8 @@
 package com.huaweicloud.agentarts.toolkit.commands;
 
 import com.huaweicloud.agentarts.sdk.controlplane.ControlPlaneClient;
+import com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreGatewayTargetResponseEx;
+import com.huaweicloud.agentarts.sdk.controlplane.supplement.GatewayTargetMetas;
 import com.huaweicloud.agentarts.sdk.gateway.GatewayClient;
 import com.huaweicloud.sdk.agentarts.v1.AgentArtsClient;
 import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreGatewayRequest;
@@ -342,23 +344,19 @@ class GatewayCommandTest {
     @Test
     @SuppressWarnings("unchecked")
     void createTargetCarriesRawConfigurationsAndPrintsBody() throws Exception {
-        AgentArtsClient api = mock(AgentArtsClient.class);
-        SyncInvoker<CreateCoreGatewayTargetRequest, CreateCoreGatewayTargetResponse> invoker = mock(SyncInvoker.class);
-        when(api.createCoreGatewayTargetInvoker(any(CreateCoreGatewayTargetRequest.class))).thenReturn(invoker);
         try (MockedConstruction<ControlPlaneClient> mocked = mockConstruction(ControlPlaneClient.class,
-                (m, ctx) -> {
-                    when(m.getSyncClient()).thenReturn(api);
-                    when(m.invoke(eq("CreateCoreGatewayTarget"), any(SyncInvoker.class)))
-                            .thenReturn(JsonUtils.toObject(TARGET_JSON, CreateCoreGatewayTargetResponse.class));
-                })) {
+                (m, ctx) -> when(m.invoke(any(CreateCoreGatewayTargetRequest.class),
+                                eq(GatewayTargetMetas.createCoreGatewayTarget)))
+                        .thenReturn(JsonUtils.toObject(TARGET_JSON, CoreGatewayTargetResponseEx.class)))) {
             GatewayCommand.CreateTarget cmd = new GatewayCommand.CreateTarget();
             cmd.gatewayId = GW_ID;
             cmd.name = "t";
             cmd.targetConfig = "{\"mcp_server\":{\"url\":\"u\"},\"custom\":\"keep\"}";
             cmd.run();
+            ControlPlaneClient m = mocked.constructed().get(0);
             ArgumentCaptor<CreateCoreGatewayTargetRequest> captor =
                     ArgumentCaptor.forClass(CreateCoreGatewayTargetRequest.class);
-            Mockito.verify(api).createCoreGatewayTargetInvoker(captor.capture());
+            Mockito.verify(m).invoke(captor.capture(), eq(GatewayTargetMetas.createCoreGatewayTarget));
             String wire = JsonUtils.toJSON(captor.getValue().getBody());
             assertTrue(wire.contains("\"custom\":\"keep\""), wire);
             assertTrue(wire.contains("\"credential_provider_type\":\"none\""), wire);
@@ -379,15 +377,10 @@ class GatewayCommandTest {
     @Test
     @SuppressWarnings("unchecked")
     void updateTargetPrintsBody() throws Exception {
-        AgentArtsClient api = mock(AgentArtsClient.class);
-        SyncInvoker<UpdateCoreGatewayTargetRequest, UpdateCoreGatewayTargetResponse> invoker = mock(SyncInvoker.class);
-        when(api.updateCoreGatewayTargetInvoker(any(UpdateCoreGatewayTargetRequest.class))).thenReturn(invoker);
         try (MockedConstruction<ControlPlaneClient> ignored = mockConstruction(ControlPlaneClient.class,
-                (m, ctx) -> {
-                    when(m.getSyncClient()).thenReturn(api);
-                    when(m.invoke(eq("UpdateCoreGatewayTarget"), any(SyncInvoker.class)))
-                            .thenReturn(JsonUtils.toObject(TARGET_JSON, UpdateCoreGatewayTargetResponse.class));
-                })) {
+                (m, ctx) -> when(m.invoke(any(UpdateCoreGatewayTargetRequest.class),
+                                eq(GatewayTargetMetas.updateCoreGatewayTarget)))
+                        .thenReturn(JsonUtils.toObject(TARGET_JSON, CoreGatewayTargetResponseEx.class)))) {
             GatewayCommand.UpdateTarget cmd = new GatewayCommand.UpdateTarget();
             cmd.gatewayId = GW_ID;
             cmd.targetId = TARGET_ID;
@@ -421,15 +414,10 @@ class GatewayCommandTest {
     @Test
     @SuppressWarnings("unchecked")
     void getTargetPrintsVerbatimBody() throws Exception {
-        AgentArtsClient api = mock(AgentArtsClient.class);
-        SyncInvoker<ShowCoreGatewayTargetRequest, ShowCoreGatewayTargetResponse> invoker = mock(SyncInvoker.class);
-        when(api.showCoreGatewayTargetInvoker(any(ShowCoreGatewayTargetRequest.class))).thenReturn(invoker);
         try (MockedConstruction<ControlPlaneClient> ignored = mockConstruction(ControlPlaneClient.class,
-                (m, ctx) -> {
-                    when(m.getSyncClient()).thenReturn(api);
-                    when(m.invoke(eq("ShowCoreGatewayTarget"), any(SyncInvoker.class)))
-                            .thenReturn(JsonUtils.toObject(TARGET_JSON, ShowCoreGatewayTargetResponse.class));
-                })) {
+                (m, ctx) -> when(m.invoke(any(ShowCoreGatewayTargetRequest.class),
+                                eq(GatewayTargetMetas.showCoreGatewayTarget)))
+                        .thenReturn(JsonUtils.toObject(TARGET_JSON, CoreGatewayTargetResponseEx.class)))) {
             GatewayCommand.GetTarget cmd = new GatewayCommand.GetTarget();
             cmd.gatewayId = GW_ID;
             cmd.targetId = TARGET_ID;

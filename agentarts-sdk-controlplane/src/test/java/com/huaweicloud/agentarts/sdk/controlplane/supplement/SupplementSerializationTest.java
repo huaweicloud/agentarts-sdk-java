@@ -62,6 +62,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class SupplementSerializationTest {
 
+    @Test
+    void gatewayTargetResponsePreservesUnknownConfigurationKeys() {
+        String json = "{\"target\":{\"target_id\":\"target-1\","
+                + "\"target_configuration\":{\"mcp_server\":{\"url\":\"u\"},\"custom\":\"keep\"}}}";
+
+        CoreGatewayTargetResponseEx response = JsonUtils.toObject(json, CoreGatewayTargetResponseEx.class);
+
+        assertNotNull(response.getTarget());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> configuration =
+                (Map<String, Object>) response.getTarget().get("target_configuration");
+        assertEquals("keep", configuration.get("custom"));
+    }
+
     // ---------------------------------------------------------------- create invoke_config
 
     @Test

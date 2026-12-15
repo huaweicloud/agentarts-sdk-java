@@ -33,25 +33,25 @@ $env:HUAWEICLOUD_SDK_REGION = "cn-southwest-2"
 ```java
 import com.huaweicloud.agentarts.sdk.identity.IdentityClient;
 
-IdentityClient client = new IdentityClient("cn-southwest-2");
+IdentityClient identityClient = new IdentityClient("cn-southwest-2");
 
 // 创建工作负载身份
-client.createWorkloadIdentity("my-agent");
+identityClient.createWorkloadIdentity("my-agent");
 
 // 获取工作负载身份
-var identity = client.getWorkloadIdentity("my-agent");
+var identity = identityClient.getWorkloadIdentity("my-agent");
 
 // 列出工作负载身份
-var identities = client.listWorkloadIdentities();
+var identities = identityClient.listWorkloadIdentities();
 
 // 创建工作负载访问令牌
-String token = client.createWorkloadAccessToken("my-agent");
+String token = identityClient.createWorkloadAccessToken("my-agent");
 
 // 创建 API Key 凭证提供者
-client.createApiKeyCredentialProvider("my-api-key-provider", "your-api-key-value");
+identityClient.createApiKeyCredentialProvider("my-api-key-provider", "your-api-key-value");
 
 // 获取资源 API Key 字符串
-String apiKey = client.getResourceApiKeyValue("my-api-key-provider", token);
+String apiKey = identityClient.getResourceApiKeyValue("my-api-key-provider", token);
 ```
 
 ### 使用注解（装饰器模式）
@@ -85,9 +85,9 @@ String result = service.call("request", null);
 ### IdentityClient 构造函数
 
 ```java
-IdentityClient client = new IdentityClient(region);
-IdentityClient client = new IdentityClient(region, ignoreSslVerification);
-IdentityClient client = new IdentityClient();  // 使用默认区域
+IdentityClient identityClient = new IdentityClient(region);
+IdentityClient identityClient = new IdentityClient(region, ignoreSslVerification);
+IdentityClient identityClient = new IdentityClient();  // 使用默认区域
 ```
 
 ### 工作负载身份管理

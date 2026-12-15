@@ -49,31 +49,33 @@ $env:AGENTARTS_MEMORY_DATA_ENDPOINT = "https://memory.cn-southwest-2.huaweicloud
 
 ### 客户端模式
 
+> 管理面（空间、API Key）的新调用方式见[管理面方法调用](#管理面方法调用)；以下示例为存量`MemoryClient`的端到端流程（含旧管理面封装）。
+
 ```java
 import com.huaweicloud.agentarts.sdk.memory.MemoryClient;
 import com.huaweicloud.agentarts.sdk.memory.model.*;
 import java.util.List;
 
-try (MemoryClient client = new MemoryClient()) {
+try (MemoryClient memoryClient = new MemoryClient()) {
     // 创建空间（管理面）
-    SpaceInfo space = client.createSpace("my-space", 168, "测试空间");
+    SpaceInfo space = memoryClient.createSpace("my-space", 168, "测试空间");
 
     // 创建会话
-    SessionInfo session = client.createMemorySession(space.getId());
+    SessionInfo session = memoryClient.createMemorySession(space.getId());
 
     // 添加消息
     TextMessage userMsg = new TextMessage("user", "你好！");
     TextMessage assistantMsg = new TextMessage("assistant", "你好！有什么可以帮助你的？");
-    client.addMessages(space.getId(), session.getId(), List.of(userMsg, assistantMsg));
+    memoryClient.addMessages(space.getId(), session.getId(), List.of(userMsg, assistantMsg));
 
     // 获取最近消息
-    List<MessageInfo> messages = client.getLastKMessages(session.getId(), 10, space.getId());
+    List<MessageInfo> messages = memoryClient.getLastKMessages(session.getId(), 10, space.getId());
 
     // 搜索记忆
-    MemorySearchResponse searchResult = client.searchMemories(space.getId());
+    MemorySearchResponse searchResult = memoryClient.searchMemories(space.getId());
 
     // 列出记忆
-    MemoryListResponse memories = client.listMemories(space.getId());
+    MemoryListResponse memories = memoryClient.listMemories(space.getId());
 }
 ```
 
@@ -144,6 +146,30 @@ try (AsyncMemorySession session = AsyncMemorySession.of("space-123", "user-456")
 
 存量`createSpace`会自动创建 API Key 并回填到返回结果；新方法`createCoreSpace`不会自动创建 API Key，如需数据面访问请另行调用`createCoreSpaceApiKey`。存量`listMemories`使用数据面 API Key 认证；新方法`listCoreSpaceMemories`为管理面接口，使用 AK/SK 认证。
 
+此外，存量`createSpace`默认`messageTtlHours`由调用方传入（常用 168）、默认开启公网访问（`public_access_enable=true`），并把`getApiKey()`明文回填到返回结果。**等价于存量 createSpace 的写法**：
+
+```java
+import com.huaweicloud.agentarts.sdk.controlplane.ControlPlaneClient;
+import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreSpaceApiKeyRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreSpaceApiKeyResponse;
+import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreSpaceNetworkRequestBody;
+import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreSpaceRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreSpaceRequestBody;
+import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreSpaceResponse;
+
+ControlPlaneClient cp = new ControlPlaneClient("cn-southwest-2");
+CreateCoreSpaceApiKeyResponse key = cp.getSyncClient().createCoreSpaceApiKey(
+        new CreateCoreSpaceApiKeyRequest());
+CreateCoreSpaceResponse space = cp.getSyncClient().createCoreSpace(
+        new CreateCoreSpaceRequest().withBody(new CreateCoreSpaceRequestBody()
+                .withName("your_space_name")
+                .withMessageTtlHours(168)
+                .withApiKeyId(key.getId())
+                .withNetworkAccess(new CreateCoreSpaceNetworkRequestBody()
+                        .withPublicAccessEnable(true))));
+System.out.println(space.getBody().getId() + " " + key.getApiKey());
+```
+
 **表2** 记忆空间管理方法请求与响应类
 
 | 新方法 | 请求类 | 响应类 |
@@ -186,13 +212,37 @@ import com.huaweicloud.sdk.agentarts.v1.model.ListCoreSpacesRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.ListCoreSpacesResponse;
 
 ListCoreSpacesResponse resp = cp.getSyncClient().listCoreSpaces(
-        new ListCoreSpacesRequest().withLimit(10));
+        new ListCoreSpacesRequest().withLimit(20).withOffset(0)); // 存量 listSpaces 默认 20/0
 System.out.println(resp.getTotal());
 if (resp.getSpaces() != null) {
     for (CoreSpaceSummary item : resp.getSpaces()) {
         System.out.println(item.getId() + " " + item.getName());
     }
 }
+```
+
+**获取详情、更新与删除**
+
+```java
+import com.huaweicloud.sdk.agentarts.v1.model.DeleteCoreSpaceRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreSpaceRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreSpaceResponse;
+import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreSpaceRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreSpaceRequestBody;
+
+ShowCoreSpaceResponse detail = cp.getSyncClient().showCoreSpace(
+        new ShowCoreSpaceRequest().withSpaceId(spaceId));
+System.out.println(detail.getBody().getStatus());
+
+cp.getSyncClient().updateCoreSpace(
+        new UpdateCoreSpaceRequest()
+                .withSpaceId(spaceId)
+                .withBody(new UpdateCoreSpaceRequestBody()
+                        .withDescription("updated description")
+                        .withMessageTtlHours(168)));
+
+cp.getSyncClient().deleteCoreSpace(
+        new DeleteCoreSpaceRequest().withSpaceId(spaceId));
 ```
 
 **查询记忆列表**
@@ -245,13 +295,13 @@ ListCoreSpacesResponse resp = future.join();
 
 ```java
 // 完整参数
-MemoryClient client = new MemoryClient(regionName, apiKey, verifySsl);
+MemoryClient memoryClient = new MemoryClient(regionName, apiKey, verifySsl);
 
 // 默认 SSL 验证
-MemoryClient client = new MemoryClient(regionName, apiKey);
+MemoryClient memoryClient = new MemoryClient(regionName, apiKey);
 
 // 使用环境变量默认值
-MemoryClient client = new MemoryClient();
+MemoryClient memoryClient = new MemoryClient();
 ```
 
 ### 存量管理面方法：空间管理
@@ -261,7 +311,7 @@ MemoryClient client = new MemoryClient();
 #### createSpace — 创建空间
 
 ```java
-SpaceInfo space = client.createSpace(
+SpaceInfo space = memoryClient.createSpace(
     "my-space",     // name: 空间名称
     168,            // messageTtlHours: 消息 TTL（小时）
     "描述文本"       // description: 可选描述
@@ -273,7 +323,7 @@ SpaceInfo space = client.createSpace(
 #### listSpaces — 列出空间
 
 ```java
-SpaceListResponse result = client.listSpaces(20, 0);  // limit, offset
+SpaceListResponse result = memoryClient.listSpaces(20, 0);  // limit, offset
 List<SpaceInfo> spaces = result.getItems();
 int total = result.getTotal();
 ```
@@ -281,13 +331,13 @@ int total = result.getTotal();
 #### getSpace — 获取空间
 
 ```java
-SpaceInfo space = client.getSpace("space-id-123");
+SpaceInfo space = memoryClient.getSpace("space-id-123");
 ```
 
 #### updateSpace — 更新空间
 
 ```java
-SpaceInfo updated = client.updateSpace(
+SpaceInfo updated = memoryClient.updateSpace(
     "space-id-123",     // spaceId
     "new-name",         // name（可选，null 跳过）
     "new description",  // description（可选）
@@ -298,13 +348,13 @@ SpaceInfo updated = client.updateSpace(
 #### deleteSpace — 删除空间
 
 ```java
-client.deleteSpace("space-id-123");
+memoryClient.deleteSpace("space-id-123");
 ```
 
 #### createApiKey — 创建 API Key
 
 ```java
-ApiKeyInfo key = client.createApiKey();
+ApiKeyInfo key = memoryClient.createApiKey();
 // key.getApiKey() → API Key 字符串
 // key.getId() → Key ID
 ```
@@ -314,7 +364,7 @@ ApiKeyInfo key = client.createApiKey();
 #### createMemorySession — 创建会话
 
 ```java
-SessionInfo session = client.createMemorySession(
+SessionInfo session = memoryClient.createMemorySession(
     spaceId,        // 空间 ID
     null,           // 可选 session ID（null 自动生成）
     "actor-1",      // 可选 actor ID
@@ -332,7 +382,7 @@ TextMessage msg2 = new TextMessage("assistant", "你好！");
 ToolCallMessage toolCall = new ToolCallMessage("call-1", "search", "{\"query\":\"test\"}");
 ToolResultMessage toolResult = new ToolResultMessage("call-1", "搜索结果");
 
-MessageBatchResponse batch = client.addMessages(spaceId, sessionId, List.of(msg1, msg2));
+MessageBatchResponse batch = memoryClient.addMessages(spaceId, sessionId, List.of(msg1, msg2));
 // batch.getItems() → 添加的消息列表
 ```
 
@@ -353,7 +403,7 @@ ToolResultMessage toolResultMsg = new ToolResultMessage("call-id", "result data"
 #### listMessages — 列出消息
 
 ```java
-MessageListResponse result = client.listMessages(spaceId, sessionId, 10, 0);
+MessageListResponse result = memoryClient.listMessages(spaceId, sessionId, 10, 0);
 // result.getItems() → List<MessageInfo>
 // result.getTotal() → 总数
 ```
@@ -361,13 +411,13 @@ MessageListResponse result = client.listMessages(spaceId, sessionId, 10, 0);
 #### getLastKMessages — 获取最近 K 条消息
 
 ```java
-List<MessageInfo> messages = client.getLastKMessages(sessionId, 10, spaceId);
+List<MessageInfo> messages = memoryClient.getLastKMessages(sessionId, 10, spaceId);
 ```
 
 #### getMessage — 获取单条消息
 
 ```java
-MessageInfo msg = client.getMessage("message-id", spaceId, sessionId);
+MessageInfo msg = memoryClient.getMessage("message-id", spaceId, sessionId);
 ```
 
 ### 数据面：记忆管理
@@ -376,7 +426,7 @@ MessageInfo msg = client.getMessage("message-id", spaceId, sessionId);
 
 ```java
 // 无过滤条件
-MemorySearchResponse result = client.searchMemories(spaceId);
+MemorySearchResponse result = memoryClient.searchMemories(spaceId);
 
 // 带过滤条件
 MemorySearchFilter filter = new MemorySearchFilter();
@@ -384,7 +434,7 @@ filter.setQuery("关键词");
 filter.setActorId("actor-1");
 filter.setTopK(5);
 filter.setMinScore(0.7);
-MemorySearchResponse result = client.searchMemories(spaceId, filter);
+MemorySearchResponse result = memoryClient.searchMemories(spaceId, filter);
 ```
 
 #### listMemories — 列出记忆
@@ -392,21 +442,21 @@ MemorySearchResponse result = client.searchMemories(spaceId, filter);
 > 存量方法，后续不再更新，计划下线。建议改用新方法`listCoreSpaceMemories`，请参见[管理面方法调用](#管理面方法调用)。
 
 ```java
-MemoryListResponse result = client.listMemories(spaceId);
+MemoryListResponse result = memoryClient.listMemories(spaceId);
 // 或带分页和过滤
-MemoryListResponse result = client.listMemories(spaceId, 10, 0, null);
+MemoryListResponse result = memoryClient.listMemories(spaceId, 10, 0, null);
 ```
 
 #### getMemory — 获取单条记忆
 
 ```java
-MemoryInfo memory = client.getMemory(spaceId, "memory-id");
+MemoryInfo memory = memoryClient.getMemory(spaceId, "memory-id");
 ```
 
 #### deleteMemory — 删除记忆
 
 ```java
-client.deleteMemory(spaceId, "memory-id");
+memoryClient.deleteMemory(spaceId, "memory-id");
 ```
 
 ## MemorySession 会话包装器
@@ -484,7 +534,7 @@ session.close();
 
 ```java
 try {
-    SpaceInfo space = client.createSpace("my-space");
+    SpaceInfo space = memoryClient.createSpace("my-space");
 } catch (RuntimeException e) {
     // 记录状态/请求标识和脱敏摘要，不记录请求体或凭证
     System.err.println("Memory request failed: " + e.getMessage());

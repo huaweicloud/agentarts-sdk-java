@@ -185,12 +185,12 @@ ReActAgent agent = ReActAgent.builder()
 短期与长期**正交**，组合使用，都落到 AgentArts Memory：
 
 ```java
-MemoryClient client = new MemoryClient(region, memoryApiKey);
+MemoryClient memoryClient = new MemoryClient(region, memoryApiKey);
 
 ReActAgent agent = ReActAgent.builder()
         .name("my-agent").sysPrompt(BASE_PROMPT).model(model).toolkit(toolkit)
-        .stateStore(new MemoryAgentStateStore(client, spaceId))                    // 短期记忆
-        .longTermMemory(new AgentArtsLongTermMemory(client, spaceId, userId))      // 长期记忆
+        .stateStore(new MemoryAgentStateStore(memoryClient, spaceId))                    // 短期记忆
+        .longTermMemory(new AgentArtsLongTermMemory(memoryClient, spaceId, userId))      // 长期记忆
         .longTermMemoryMode(LongTermMemoryMode.STATIC_CONTROL)
         .build();
 ```

@@ -303,16 +303,16 @@ RuntimeClient 采用**双平面架构**：
 import com.huaweicloud.agentarts.sdk.service.runtime.RuntimeClient;
 
 // 默认（自动检测 region，SSL 验证开启）
-try (RuntimeClient client = new RuntimeClient()) { ... }
+try (RuntimeClient runtimeClient = new RuntimeClient()) { ... }
 
 // 指定 region
-try (RuntimeClient client = new RuntimeClient("cn-north-4")) { ... }
+try (RuntimeClient runtimeClient = new RuntimeClient("cn-north-4")) { ... }
 
 // 指定 region + 关闭 SSL 验证
-try (RuntimeClient client = new RuntimeClient("cn-southwest-2", false)) { ... }
+try (RuntimeClient runtimeClient = new RuntimeClient("cn-southwest-2", false)) { ... }
 
 // 设置 Bearer Token（数据面认证）
-client.setAuthToken("your-bearer-token");
+runtimeClient.setAuthToken("your-bearer-token");
 ```
 
 ### 管理面方法调用
@@ -430,6 +430,8 @@ UpdateCoreRuntimeResponse resp = cp.getSyncClient().updateCoreRuntime(
                         .withDescription("updated description")));
 ```
 
+> **与存量更新行为的差异**：存量`UpdateAgentRequest`支持`networkConfig`/`agentGatewayId`，新`UpdateCoreRuntimeRequestBody`不包含这两个字段（以及`arch`）——它们为创建时字段，`updateCoreRuntime`无法修改；其余字段（description、artifactSource、environmentVariables、invokeConfig、observability、storageConfig、tags、executionAgencyName、lifecycleConfig、specs）与存量一一对应。
+
 **按名称删除智能体**
 
 ```java
@@ -512,6 +514,97 @@ cp.getSyncClient().deleteCoreRuntimeEndpoint(
         new DeleteCoreRuntimeEndpointRequest().withRuntimeId(runtimeId).withEndpointId(endpointId));
 ```
 
+**按名称定位智能体端点（等价存量按 endpoint 名称操作）**
+
+存量`updateAgentEndpoint`/`deleteAgentEndpoint`/`findAgentEndpoint`按端点名称定位，新接口使用`endpointId`。等价写法为先查列表取 ID：
+
+```java
+import com.huaweicloud.sdk.agentarts.v1.model.CoreRunRuntimeEndpoint;
+import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimeEndpointsRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimeEndpointsResponse;
+
+import java.util.UUID;
+
+ListCoreRuntimeEndpointsResponse eps = cp.getSyncClient().listCoreRuntimeEndpoints(
+        new ListCoreRuntimeEndpointsRequest().withRuntimeId(runtimeId).withLimit(100));
+UUID resolvedEndpointId = null;
+if (eps.getItems() != null) {
+    for (CoreRunRuntimeEndpoint item : eps.getItems()) {
+        if ("your_endpoint_name".equals(item.getName())) {
+            resolvedEndpointId = item.getId();
+            break;
+        }
+    }
+}
+```
+
+**查询版本与规格**
+
+```java
+import com.huaweicloud.sdk.agentarts.v1.model.CoreRunRuntimeVersion;
+import com.huaweicloud.sdk.agentarts.v1.model.CoreRuntimeSpecsResp;
+import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimeSpecsRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimeSpecsResponse;
+import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimeVersionsRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimeVersionsResponse;
+
+ListCoreRuntimeVersionsResponse versions = cp.getSyncClient().listCoreRuntimeVersions(
+        new ListCoreRuntimeVersionsRequest().withRuntimeId(runtimeId).withLimit(10));
+System.out.println(versions.getTotal());
+if (versions.getItems() != null) {
+    for (CoreRunRuntimeVersion item : versions.getItems()) {
+        System.out.println(item.getVersion());
+    }
+}
+
+ListCoreRuntimeSpecsResponse specs = cp.getSyncClient().listCoreRuntimeSpecs(
+        new ListCoreRuntimeSpecsRequest());
+if (specs.getSpecs() != null) {
+    for (CoreRuntimeSpecsResp spec : specs.getSpecs()) {
+        System.out.println(spec.getCpuMilliCores() + " " + spec.getMemorySize());
+    }
+}
+```
+
+**管理运行时标签**
+
+```java
+import com.huaweicloud.sdk.agentarts.v1.model.BatchCreateCoreRuntimeTagsRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.BatchCreateCoreRuntimeTagsRequestBody;
+import com.huaweicloud.sdk.agentarts.v1.model.BatchDeleteCoreRuntimeTagsRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.BatchDeleteRuntimeTagsRequestBody;
+import com.huaweicloud.sdk.agentarts.v1.model.CoreRunTagForPostTMS;
+import com.huaweicloud.sdk.agentarts.v1.model.CoreRunTagForTMS;
+import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimeTagsRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimeTagsResponse;
+
+import java.util.List;
+
+cp.getSyncClient().batchCreateCoreRuntimeTags(
+        new BatchCreateCoreRuntimeTagsRequest()
+                .withRuntimeId(runtimeId)
+                .withBody(new BatchCreateCoreRuntimeTagsRequestBody()
+                        .withTags(List.of(new CoreRunTagForPostTMS()
+                                .withKey("env").withValue("prod")))));
+
+ListCoreRuntimeTagsResponse tags = cp.getSyncClient().listCoreRuntimeTags(
+        new ListCoreRuntimeTagsRequest().withRuntimeId(runtimeId));
+if (tags.getTags() != null) {
+    for (CoreRunTagForTMS tag : tags.getTags()) {
+        System.out.println(tag.getKey() + "=" + tag.getValue());
+    }
+}
+
+cp.getSyncClient().batchDeleteCoreRuntimeTags(
+        new BatchDeleteCoreRuntimeTagsRequest()
+                .withRuntimeId(runtimeId)
+                .withBody(new BatchDeleteRuntimeTagsRequestBody()
+                        .withTags(List.of(new CoreRunTagForPostTMS()
+                                .withKey("env").withValue("prod")))));
+```
+
+查询账号下全部运行时标签使用`listAllCoreRuntimeTags`；按标签过滤使用`listCoreRuntimeByTags`；按标签统计数量使用`showCoreRuntimeNumsByTags`。访问方式标签方法与运行时标签方法一一对应，资源 ID 参数为`endpointId`。
+
 **异步调用**
 
 ```java
@@ -530,7 +623,7 @@ ListCoreRuntimesResponse resp = future.join();
 
 ```java
 // 创建 Agent（仅必填参数）
-AgentInfo agent = client.createAgent("my-agent", "my agent description");
+AgentInfo agent = runtimeClient.createAgent("my-agent", "my agent description");
 String agentId = agent.getId();
 
 // 创建 Agent（完整参数，用 CreateAgentRequest 构造）
@@ -546,29 +639,29 @@ CreateAgentRequest req = new CreateAgentRequest()
     .withAgentGatewayId("gateway-id")              // Agent 网关 ID（可省略）
     .withEnvironmentVariables(envVars)             // List<Map<String,String>>: 环境变量（可省略）
     .withTags(tagsConfig);                         // List<Map<String,String>>: 标签（可省略）
-agent = client.createAgent(req);
+agent = runtimeClient.createAgent(req);
 
 // 更新 Agent
-AgentInfo updated = client.updateAgent(agentId,
+AgentInfo updated = runtimeClient.updateAgent(agentId,
     new UpdateAgentRequest().withDescription("updated description"));
 
 // 创建或更新（先按名称查找，存在则更新，不存在则创建）
-agent = client.createOrUpdateAgent("my-agent",
+agent = runtimeClient.createOrUpdateAgent("my-agent",
     new CreateAgentRequest().withDescription("description"));
 
 // 列出 Agent（分页）
-AgentListResponse resp = client.getAgents("name-filter", 1, 10);
+AgentListResponse resp = runtimeClient.getAgents("name-filter", 1, 10);
 List<AgentInfo> agents = resp.getItems();
-List<AgentInfo> allAgents = client.getAgents().getItems();  // 默认分页
+List<AgentInfo> allAgents = runtimeClient.getAgents().getItems();  // 默认分页
 
 // 按名称查找（null 表示未找到）
-AgentInfo found = client.findAgentByName("my-agent");
+AgentInfo found = runtimeClient.findAgentByName("my-agent");
 
 // 按 ID 查找
-AgentInfo foundById = client.findAgentById(agentId);
+AgentInfo foundById = runtimeClient.findAgentById(agentId);
 
 // 按名称删除（内部先查找 ID，再删除）
-boolean deleted = client.deleteAgentByName("my-agent");
+boolean deleted = runtimeClient.deleteAgentByName("my-agent");
 ```
 
 ### 存量管理面方法：Endpoint CRUD
@@ -577,34 +670,34 @@ boolean deleted = client.deleteAgentByName("my-agent");
 
 ```java
 // 创建 Endpoint（仅 agentId + 名称，返回含 endpoint UUID）
-AgentEndpointInfo ep = client.createAgentEndpoint(agentId, "my-endpoint");
+AgentEndpointInfo ep = runtimeClient.createAgentEndpoint(agentId, "my-endpoint");
 String endpointId = ep.getId();  // 后续 update/find/delete 用此 UUID
 
 // 创建 Endpoint（带类型、配置、目标版本名）
-ep = client.createAgentEndpoint(
+ep = runtimeClient.createAgentEndpoint(
     agentId, "my-endpoint", "invocations", Map.of("timeout", 30), "v1"
 );
 
 // 更新 Endpoint（第 2 个参数是 endpoint UUID，不是名称）
-AgentEndpointInfo updated = client.updateAgentEndpoint(
+AgentEndpointInfo updated = runtimeClient.updateAgentEndpoint(
     agentId, endpointId, Map.of("timeout", 60)
 );
 
 // 查找 Endpoint（第 2 个参数是 endpoint UUID）
-AgentEndpointInfo found = client.findAgentEndpoint(agentId, endpointId);
+AgentEndpointInfo found = runtimeClient.findAgentEndpoint(agentId, endpointId);
 
 // 删除 Endpoint（第 2 个参数是 endpoint UUID）
-client.deleteAgentEndpoint(agentId, endpointId);
+runtimeClient.deleteAgentEndpoint(agentId, endpointId);
 ```
 
 ### 数据面：调用与执行
 
 ```java
 // 调用 Agent
-Map<String, Object> result = client.invokeAgent("my-agent", sessionId, "{\"msg\":\"hello\"}");
+Map<String, Object> result = runtimeClient.invokeAgent("my-agent", sessionId, "{\"msg\":\"hello\"}");
 
 // 调用 Agent（完整参数）
-Map<String, Object> result = client.invokeAgent(
+Map<String, Object> result = runtimeClient.invokeAgent(
     "my-agent", sessionId, payload,
     bearerToken,    // Bearer Token 覆盖（可 null）
     endpoint,       // 自定义 endpoint URL（可 null）
@@ -614,10 +707,10 @@ Map<String, Object> result = client.invokeAgent(
 );
 
 // 执行命令
-Map<String, Object> cmdResult = client.execCommand("my-agent", sessionId, "echo hello");
+Map<String, Object> cmdResult = runtimeClient.execCommand("my-agent", sessionId, "echo hello");
 
 // chunked 模式返回 NDJSON 流，必须使用 raw API 并关闭响应
-try (RequestResult stream = client.execCommandRaw(
+try (RequestResult stream = runtimeClient.execCommandRaw(
         "my-agent", sessionId, List.of("ls", "-la"),
         true, null, null, null, 900)) {
     stream.iterLines().doOnNext(System.out::println).blockLast();
@@ -630,7 +723,7 @@ try (RequestResult stream = client.execCommandRaw(
 
 ```java
 // 上传文件
-Map<String, Object> uploadResult = client.uploadFiles("my-agent", sessionId,
+Map<String, Object> uploadResult = runtimeClient.uploadFiles("my-agent", sessionId,
     List.of(Map.of(
         "path", "/home/user/test.txt",
         "content", "hello world",
@@ -639,7 +732,7 @@ Map<String, Object> uploadResult = client.uploadFiles("my-agent", sessionId,
 );
 
 // 上传文件（完整参数：指定远程路径、权限）
-Map<String, Object> uploadResult = client.uploadFiles(
+Map<String, Object> uploadResult = runtimeClient.uploadFiles(
     "my-agent", sessionId, files,
     "/home/user/",    // 远程目录
     1000,             // file_user_id（可 null）
@@ -649,7 +742,7 @@ Map<String, Object> uploadResult = client.uploadFiles(
 );
 
 // 下载文件
-try (RequestResult downloadResult = client.downloadFiles(
+try (RequestResult downloadResult = runtimeClient.downloadFiles(
         "my-agent", sessionId, "/home/user/test.txt")) {
     if (downloadResult.isStreaming()) {
         downloadResult.iterBytes()
@@ -661,7 +754,7 @@ try (RequestResult downloadResult = client.downloadFiles(
 }
 
 // 下载文件（完整参数：递归下载）
-RequestResult downloadResult = client.downloadFiles(
+RequestResult downloadResult = runtimeClient.downloadFiles(
     "my-agent", sessionId, "/home/user/dir",
     true,              // 递归下载
     null, null, null, 900
@@ -672,15 +765,15 @@ RequestResult downloadResult = client.downloadFiles(
 
 ```java
 // 启动会话
-Map<String, Object> session = client.startSession("my-agent");
+Map<String, Object> session = runtimeClient.startSession("my-agent");
 String sessionId = (String) session.get("session_id");
 
 // 执行操作...
-client.execCommand("my-agent", sessionId, "echo hello");
-client.uploadFiles("my-agent", sessionId, files);
+runtimeClient.execCommand("my-agent", sessionId, "echo hello");
+runtimeClient.uploadFiles("my-agent", sessionId, files);
 
 // 停止会话
-client.stopSession("my-agent", sessionId);
+runtimeClient.stopSession("my-agent", sessionId);
 ```
 
 ### RuntimeClient 完整方法列表
@@ -725,18 +818,18 @@ client.stopSession("my-agent", sessionId);
 import com.huaweicloud.agentarts.sdk.service.runtime.LocalRuntimeClient;
 
 // 默认连接 http://localhost:8080
-try (LocalRuntimeClient client = new LocalRuntimeClient()) {
+try (LocalRuntimeClient localRuntimeClient = new LocalRuntimeClient()) {
     // 调用本地 Agent
-    Map<String, Object> result = client.invokeAgent("{\"message\":\"hello\"}");
+    Map<String, Object> result = localRuntimeClient.invokeAgent("{\"message\":\"hello\"}");
 
     // 健康检查
-    Map<String, Object> ping = client.pingAgent();
+    Map<String, Object> ping = localRuntimeClient.pingAgent();
 }
 
 // 自定义端口和主机
-try (LocalRuntimeClient client = new LocalRuntimeClient(3000, "127.0.0.1", 60)) {
+try (LocalRuntimeClient localRuntimeClient = new LocalRuntimeClient(3000, "127.0.0.1", 60)) {
     // 带 session ID 和 Bearer Token 调用
-    Map<String, Object> result = client.invokeAgent(
+    Map<String, Object> result = localRuntimeClient.invokeAgent(
         "{\"message\":\"hello\"}",
         "session-123",     // sessionId（可 null）
         "bearer-token",    // bearerToken（可 null）
@@ -745,7 +838,7 @@ try (LocalRuntimeClient client = new LocalRuntimeClient(3000, "127.0.0.1", 60)) 
     );
 
     // 带 session ID 健康检查
-    Map<String, Object> ping = client.pingAgent("session-123");
+    Map<String, Object> ping = localRuntimeClient.pingAgent("session-123");
 }
 ```
 

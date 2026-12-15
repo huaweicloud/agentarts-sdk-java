@@ -53,6 +53,7 @@ agentarts-sdk-java/
 | 文档 | 说明 |
 |---|---|
 | [管理面API调用方式变更](docs/cn/sdk_user_guide/management_plane_migration.md) | 管理面方法的新调用方式（请求类构造参数、返回响应类）；原有调用方式暂时保留，后续不再更新 |
+| [管理面 API 扩展](docs/cn/sdk_user_guide/management_plane_api_extension.md) | 如何调用管理面 API、如何通过升级上游依赖使用新发布的 API |
 | [环境变量配置](docs/cn/sdk_user_guide/environment_variables.md) | 所有环境变量、优先级链、Java 常量对照表 |
 | [运行时 SDK](docs/cn/sdk_user_guide/runtime_user_guide.md) | AgentArtsRuntimeApp 服务端 + RuntimeClient 双平面客户端 + LocalRuntimeClient 本地开发 |
 | [Memory SDK](docs/cn/sdk_user_guide/memory_user_guide.md) | MemoryClient 双平面架构、MemorySession、完整 API（25+ 方法） |

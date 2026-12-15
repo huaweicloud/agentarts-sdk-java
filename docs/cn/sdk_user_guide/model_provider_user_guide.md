@@ -136,6 +136,17 @@ public class ModelProviderQuickStart {
 
 > 资源 ID（模型提供商 ID、模型 ID、模型代理网关 ID）均为标准 UUID 格式，Java 中类型为 `java.util.UUID`。从字符串构造时使用 `UUID.fromString("...")`。
 
+> 需要复刻存量 SDK 的“自动创建默认委托”效果时，可先调用公开的 `GatewayClient.ensureIamAgency()` 创建/复用 `AgentArtsCoreGateway`，再把返回值传给 `withAgencyName(...)`：
+
+```java
+import com.huaweicloud.agentarts.sdk.gateway.GatewayClient;
+
+String agencyName;
+try (GatewayClient legacy = new GatewayClient(true)) {
+    agencyName = legacy.ensureIamAgency();
+}
+```
+
 ## 管理面方法调用
 
 Java SDK 未提供模型提供商相关的存量封装方法，因此不涉及存量方法迁移：以下管理面方法直接通过 `ControlPlaneClient` 使用请求类构造参数调用，调用后返回对应的响应类。

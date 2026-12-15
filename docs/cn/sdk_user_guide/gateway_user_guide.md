@@ -24,21 +24,23 @@ $env:HUAWEICLOUD_SDK_SK = "your-secret-key"
 
 ## 快速入门
 
+> 以下为存量`GatewayClient`示例；管理面接口的新调用方式见[管理面方法调用](#管理面方法调用)。
+
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
 import com.huaweicloud.agentarts.sdk.gateway.GatewayClient;
 import com.huaweicloud.agentarts.sdk.service.http.RequestResult;
 import java.util.Map;
 
-try (GatewayClient client = new GatewayClient()) {
+try (GatewayClient legacyGateway = new GatewayClient()) {
     // 创建网关
-    RequestResult gw = client.createGateway("my-gateway", "测试网关");
+    RequestResult gw = legacyGateway.createGateway("my-gateway", "测试网关");
     JsonNode gwData = (JsonNode) gw.getData();
     String gatewayId = gwData.has("id") ? gwData.get("id").asText()
             : gwData.get("gateway_id").asText();
 
     // 创建目标（targetConfiguration 必填）
-    RequestResult target = client.createGatewayTarget(
+    RequestResult target = legacyGateway.createGatewayTarget(
             gatewayId, "my-target", "测试目标",
             Map.of("mcp_server", Map.of(
                     "endpoint", "https://example.com/mcp",
@@ -46,7 +48,7 @@ try (GatewayClient client = new GatewayClient()) {
             null);
 
     // 列出网关
-    RequestResult list = client.listGateways();
+    RequestResult list = legacyGateway.listGateways();
 }
 ```
 
@@ -73,7 +75,58 @@ try (GatewayClient client = new GatewayClient()) {
 | `getGatewayTarget(gatewayId, targetId)` | **showCoreGatewayTarget** | 获取网关目标详情 |
 | `listGatewayTargets(gatewayId)` / `listGatewayTargets(gatewayId, limit, offset)` | **listCoreGatewayTargets** | 查询网关目标列表 |
 
-存量方法中的默认值填充（如默认 IAM agency、默认`credential_provider_configuration`）由 SDK 完成；新方法直接透传请求体，请按API参考构造参数。例如创建网关时如需指定 IAM 委托，请通过`withAgencyName(...)`显式设置，SDK 不再自动创建默认委托。
+存量`createGateway`与`createGatewayTarget`会在 SDK 内补默认值并编排 IAM 委托；生成接口直接透传请求体。**等价于存量行为的写法**：
+
+```java
+import com.huaweicloud.agentarts.sdk.controlplane.ControlPlaneClient;
+import com.huaweicloud.agentarts.sdk.gateway.GatewayClient;
+import com.huaweicloud.sdk.agentarts.v1.model.CoreGatewayLogDeliveryConfigurationRequestBody;
+import com.huaweicloud.sdk.agentarts.v1.model.CoreGatewayMcpServerTargetConfiguration;
+import com.huaweicloud.sdk.agentarts.v1.model.CoreGatewayOutboundNetworkConfiguration;
+import com.huaweicloud.sdk.agentarts.v1.model.CoreGatewayTargetConfiguration;
+import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreGatewayRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreGatewayRequestBody;
+import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreGatewayResponse;
+import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreGatewayTargetRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreGatewayTargetRequestBody;
+
+import java.util.UUID;
+
+ControlPlaneClient cp = new ControlPlaneClient("cn-southwest-2");
+
+// 1. 复刻存量 createGateway 的 IAM 委托引导（已存在则复用）
+String agencyName;
+try (GatewayClient legacy = new GatewayClient(true)) {
+    agencyName = legacy.ensureIamAgency();
+}
+
+// 2. 复刻存量 createGateway 的默认值（name 存量为 gateway-<8位随机串>）
+CreateCoreGatewayResponse resp = cp.getSyncClient().createCoreGateway(
+        new CreateCoreGatewayRequest().withBody(new CreateCoreGatewayRequestBody()
+                .withName("gateway-xxxxxxxx")
+                .withProtocolType(CreateCoreGatewayRequestBody.ProtocolTypeEnum.MCP)
+                .withAuthorizerType(CreateCoreGatewayRequestBody.AuthorizerTypeEnum.IAM)
+                .withAgencyName(agencyName)
+                .withLogDeliveryConfiguration(
+                        new CoreGatewayLogDeliveryConfigurationRequestBody().withEnabled(false))
+                .withOutboundNetworkConfiguration(
+                        new CoreGatewayOutboundNetworkConfiguration()
+                                .withNetworkMode(CoreGatewayOutboundNetworkConfiguration.NetworkModeEnum.PUBLIC))));
+UUID gatewayId = resp.getGatewayId();
+
+// 3. 创建目标：提供 targetConfiguration 时可不显式设置 credentialProviderConfiguration。
+cp.getSyncClient().createCoreGatewayTarget(
+        new CreateCoreGatewayTargetRequest()
+                .withGatewayId(gatewayId)
+                .withBody(new CreateCoreGatewayTargetRequestBody()
+                        .withName("target-xxxxxxxx")   // 存量为 target-<8位随机串>
+                        .withTargetConfiguration(new CoreGatewayTargetConfiguration()
+                                .withMcpServer(new CoreGatewayMcpServerTargetConfiguration()
+                                        .withEndpoint("https://example.com/mcp")
+                                        .withServerType(CoreGatewayMcpServerTargetConfiguration.ServerTypeEnum.SSE)))));
+```
+
+> 存量`updateGateway`与`updateGatewayTarget`会校验至少提供一个可更新字段；新接口不做客户端校验，请自行保证请求体非空。
 
 **表2** 管理面方法请求与响应类
 
@@ -129,6 +182,25 @@ if (resp.getGateways() != null) {
 }
 ```
 
+**获取网关详情与更新**
+
+```java
+import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreGatewayRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreGatewayResponse;
+import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreGatewayRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreGatewayRequestBody;
+
+ShowCoreGatewayResponse detail = cp.getSyncClient().showCoreGateway(
+        new ShowCoreGatewayRequest().withGatewayId(gatewayId));
+System.out.println(detail.getStatus() + " " + detail.getAuthorizerType());
+
+cp.getSyncClient().updateCoreGateway(
+        new UpdateCoreGatewayRequest()
+                .withGatewayId(gatewayId)
+                .withBody(new UpdateCoreGatewayRequestBody()
+                        .withDescription("updated description")));
+```
+
 **创建网关目标**
 
 ```java
@@ -148,6 +220,45 @@ CreateCoreGatewayTargetResponse resp = cp.getSyncClient().createCoreGatewayTarge
                                         .withEndpoint("https://example.com/mcp")
                                         .withServerType(CoreGatewayMcpServerTargetConfiguration.ServerTypeEnum.SSE)))));
 UUID targetId = resp.getTarget().getTargetId();
+```
+
+**查询、获取、更新与删除网关目标**
+
+```java
+import com.huaweicloud.sdk.agentarts.v1.model.CoreGatewayTargetSummary;
+import com.huaweicloud.sdk.agentarts.v1.model.DeleteCoreGatewayTargetRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ListCoreGatewayTargetsRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ListCoreGatewayTargetsResponse;
+import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreGatewayTargetRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreGatewayTargetRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreGatewayTargetRequestBody;
+
+ListCoreGatewayTargetsResponse targets = cp.getSyncClient().listCoreGatewayTargets(
+        new ListCoreGatewayTargetsRequest().withGatewayId(gatewayId).withLimit(10));
+System.out.println(targets.getTotal());
+if (targets.getTargets() != null) {
+    for (CoreGatewayTargetSummary item : targets.getTargets()) {
+        System.out.println(item.getTargetId() + " " + item.getName());
+    }
+}
+
+System.out.println(cp.getSyncClient().showCoreGatewayTarget(
+                new ShowCoreGatewayTargetRequest()
+                        .withGatewayId(gatewayId)
+                        .withTargetId(targetId))
+        .getTarget().getStatus());
+
+cp.getSyncClient().updateCoreGatewayTarget(
+        new UpdateCoreGatewayTargetRequest()
+                .withGatewayId(gatewayId)
+                .withTargetId(targetId)
+                .withBody(new UpdateCoreGatewayTargetRequestBody()
+                        .withDescription("updated target description")));
+
+cp.getSyncClient().deleteCoreGatewayTarget(
+        new DeleteCoreGatewayTargetRequest()
+                .withGatewayId(gatewayId)
+                .withTargetId(targetId));
 ```
 
 **删除网关**
@@ -179,10 +290,10 @@ ListCoreGatewaysResponse resp = future.join();
 
 ```java
 // 默认 SSL 验证
-GatewayClient client = new GatewayClient();
+GatewayClient legacyGateway = new GatewayClient();
 
 // 禁用 SSL 验证
-GatewayClient client = new GatewayClient(false);
+GatewayClient legacyGateway = new GatewayClient(false);
 ```
 
 ### 存量管理面方法：网关管理
@@ -192,7 +303,7 @@ GatewayClient client = new GatewayClient(false);
 #### createGateway — 创建网关
 
 ```java
-RequestResult result = client.createGateway(
+RequestResult result = legacyGateway.createGateway(
     "my-gateway",     // name: 网关名称
     "描述文本",        // description: 可选描述
     "mcp",            // protocolType: 协议类型（默认 "mcp"）
@@ -206,19 +317,19 @@ RequestResult result = client.createGateway(
 #### updateGateway — 更新网关
 
 ```java
-RequestResult result = client.updateGateway("gateway-id", "新描述");
+RequestResult result = legacyGateway.updateGateway("gateway-id", "新描述");
 ```
 
 #### deleteGateway — 删除网关
 
 ```java
-RequestResult result = client.deleteGateway("gateway-id");
+RequestResult result = legacyGateway.deleteGateway("gateway-id");
 ```
 
 #### getGateway — 获取网关
 
 ```java
-RequestResult result = client.getGateway("gateway-id");
+RequestResult result = legacyGateway.getGateway("gateway-id");
 if (result.isSuccess()) {
     JsonNode data = result.getDataAsJson();
 }
@@ -227,7 +338,7 @@ if (result.isSuccess()) {
 #### listGateways — 列出网关
 
 ```java
-RequestResult result = client.listGateways(
+RequestResult result = legacyGateway.listGateways(
     null,  // name: 按名称过滤（可选）
     10,    // limit: 分页大小
     0      // offset: 偏移量
@@ -241,7 +352,7 @@ RequestResult result = client.listGateways(
 #### createGatewayTarget — 创建目标
 
 ```java
-RequestResult result = client.createGatewayTarget(
+RequestResult result = legacyGateway.createGatewayTarget(
     "gateway-id",          // gatewayId
     "my-target",           // name
     "目标描述",             // description
@@ -253,7 +364,7 @@ RequestResult result = client.createGatewayTarget(
 #### updateGatewayTarget — 更新目标
 
 ```java
-RequestResult result = client.updateGatewayTarget(
+RequestResult result = legacyGateway.updateGatewayTarget(
     "gateway-id", "target-id",
     "new-name", "new-description",
     null, null
@@ -263,19 +374,19 @@ RequestResult result = client.updateGatewayTarget(
 #### deleteGatewayTarget — 删除目标
 
 ```java
-RequestResult result = client.deleteGatewayTarget("gateway-id", "target-id");
+RequestResult result = legacyGateway.deleteGatewayTarget("gateway-id", "target-id");
 ```
 
 #### getGatewayTarget — 获取目标
 
 ```java
-RequestResult result = client.getGatewayTarget("gateway-id", "target-id");
+RequestResult result = legacyGateway.getGatewayTarget("gateway-id", "target-id");
 ```
 
 #### listGatewayTargets — 列出目标
 
 ```java
-RequestResult result = client.listGatewayTargets("gateway-id", 10, 0);
+RequestResult result = legacyGateway.listGatewayTargets("gateway-id", 10, 0);
 // gatewayId, limit, offset
 ```
 
@@ -294,7 +405,7 @@ RequestResult result = client.listGatewayTargets("gateway-id", 10, 0);
 ## 错误处理
 
 ```java
-RequestResult result = client.createGateway("my-gw", "desc");
+RequestResult result = legacyGateway.createGateway("my-gw", "desc");
 if (!result.isSuccess()) {
     System.err.println("Error " + result.getStatusCode() + ": " + result.getError());
 } else {

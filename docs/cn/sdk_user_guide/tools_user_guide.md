@@ -56,19 +56,19 @@ import com.huaweicloud.agentarts.sdk.tools.CodeSession;
 import com.huaweicloud.agentarts.sdk.tools.CodeInterpreterClient;
 
 try (CodeSession session = CodeSession.start("cn-southwest-2", "my-ci-name", "my-session")) {
-    CodeInterpreterClient client = session.getClient();
+    CodeInterpreterClient codeInterpreterClient = session.getClient();
 
     // 执行代码
-    Map<String, Object> result = client.executeCode("print(1+1)");
+    Map<String, Object> result = codeInterpreterClient.executeCode("print(1+1)");
 
     // 执行命令
-    Map<String, Object> cmdResult = client.executeCommand("echo hello");
+    Map<String, Object> cmdResult = codeInterpreterClient.executeCommand("echo hello");
 
     // 上传文件
-    client.uploadFile("/home/user/test.txt", "file content", "description");
+    codeInterpreterClient.uploadFile("/home/user/test.txt", "file content", "description");
 
     // 下载文件
-    Object content = client.downloadFile("/home/user/test.txt");
+    Object content = codeInterpreterClient.downloadFile("/home/user/test.txt");
 }
 // 退出 try 块时自动调用 stopSession()
 ```
@@ -78,23 +78,23 @@ try (CodeSession session = CodeSession.start("cn-southwest-2", "my-ci-name", "my
 ```java
 import com.huaweicloud.agentarts.sdk.tools.CodeInterpreterClient;
 
-CodeInterpreterClient client = new CodeInterpreterClient("cn-southwest-2");
+CodeInterpreterClient codeInterpreterClient = new CodeInterpreterClient("cn-southwest-2");
 
 // 启动会话
-String sessionId = client.startSession("my-ci-name", "my-session");
+String sessionId = codeInterpreterClient.startSession("my-ci-name", "my-session");
 
 // 执行代码
-Map<String, Object> result = client.executeCode("print('Hello World')", "python", false);
+Map<String, Object> result = codeInterpreterClient.executeCode("print('Hello World')", "python", false);
 
 // 执行命令
-Map<String, Object> cmdResult = client.executeCommand("ls -la");
+Map<String, Object> cmdResult = codeInterpreterClient.executeCommand("ls -la");
 
 // 获取会话状态
-CodeInterpreterSessionInfo session = client.getSession("my-ci-name", sessionId);
+CodeInterpreterSessionInfo session = codeInterpreterClient.getSession("my-ci-name", sessionId);
 
 // 关闭会话
-client.stopSession();
-client.close();
+codeInterpreterClient.stopSession();
+codeInterpreterClient.close();
 ```
 
 ## 管理面方法调用
@@ -149,6 +149,19 @@ CreateCoreCodeInterpreterResponse resp = cp.getSyncClient().createCoreCodeInterp
                 .withApiKeyName("your_api_key_name")));
 UUID codeInterpreterId = resp.getId();
 System.out.println(resp.getId() + " " + resp.getAccessEndpoint());
+```
+
+> **与存量创建行为的差异**：存量便捷重载`createCodeInterpreter(name)` / `createCodeInterpreter(name, description)`默认使用 IAM 认证；完整重载在`authType`为空时默认 API_KEY，且要求`apiKeyName`。生成接口没有隐式默认。存量还会做名称格式与 API_KEY/apiKeyName 的客户端校验，新接口不再校验，请按API参考填写。若从便捷重载迁移，等价写法如下：
+
+```java
+import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreCodeInterpreterRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreCodeInterpreterRequestBody;
+import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreCodeInterpreterResponse;
+
+CreateCoreCodeInterpreterResponse resp = cp.getSyncClient().createCoreCodeInterpreter(
+        new CreateCoreCodeInterpreterRequest().withBody(new CreateCoreCodeInterpreterRequestBody()
+                .withName("your_code_interpreter_name")
+                .withAuthType(CreateCoreCodeInterpreterRequestBody.AuthTypeEnum.IAM)));
 ```
 
 **查询代码解释器列表**
@@ -227,13 +240,13 @@ ListCoreCodeInterpretersResponse resp = future.join();
 
 ```java
 // 使用默认认证类型（API_KEY）
-CodeInterpreterClient client = new CodeInterpreterClient(region);
+CodeInterpreterClient codeInterpreterClient = new CodeInterpreterClient(region);
 
 // 指定数据端点
-CodeInterpreterClient client = new CodeInterpreterClient(region, dataEndpoint);
+CodeInterpreterClient codeInterpreterClient = new CodeInterpreterClient(region, dataEndpoint);
 
 // 完整参数
-CodeInterpreterClient client = new CodeInterpreterClient(region, dataEndpoint, authType, verifySsl);
+CodeInterpreterClient codeInterpreterClient = new CodeInterpreterClient(region, dataEndpoint, authType, verifySsl);
 ```
 
 | 参数 | 说明 | 默认值 |
@@ -252,34 +265,34 @@ CodeInterpreterClient client = new CodeInterpreterClient(region, dataEndpoint, a
 #### createCodeInterpreter — 创建代码解释器
 
 ```java
-CodeInterpreterInfo ci = client.createCodeInterpreter("my-ci", "描述");
+CodeInterpreterInfo ci = codeInterpreterClient.createCodeInterpreter("my-ci", "描述");
 // ci.getId() → 代码解释器 ID
 ```
 
 #### listCodeInterpreters — 列出代码解释器
 
 ```java
-CodeInterpreterListResponse result = client.listCodeInterpreters(null, 10, 0);
+CodeInterpreterListResponse result = codeInterpreterClient.listCodeInterpreters(null, 10, 0);
 // name, limit, offset
 ```
 
 #### getCodeInterpreter — 获取代码解释器
 
 ```java
-CodeInterpreterInfo ci = client.getCodeInterpreter("ci-id-123");
+CodeInterpreterInfo ci = codeInterpreterClient.getCodeInterpreter("ci-id-123");
 ```
 
 #### updateCodeInterpreter — 更新代码解释器
 
 ```java
 Map<String, Object> updates = Map.of("tags", List.of(Map.of("key", "env", "value", "test")));
-CodeInterpreterInfo updated = client.updateCodeInterpreter("ci-id-123", updates);
+CodeInterpreterInfo updated = codeInterpreterClient.updateCodeInterpreter("ci-id-123", updates);
 ```
 
 #### deleteCodeInterpreter — 删除代码解释器
 
 ```java
-client.deleteCodeInterpreter("ci-id-123");
+codeInterpreterClient.deleteCodeInterpreter("ci-id-123");
 ```
 
 ### 数据面：会话管理
@@ -287,20 +300,20 @@ client.deleteCodeInterpreter("ci-id-123");
 #### startSession — 启动会话
 
 ```java
-String sessionId = client.startSession("ci-name", "session-name", 900);
+String sessionId = codeInterpreterClient.startSession("ci-name", "session-name", 900);
 // codeInterpreterName, sessionName, sessionTimeout(秒)
 ```
 
 #### getSession — 获取会话状态
 
 ```java
-CodeInterpreterSessionInfo session = client.getSession("ci-name", "session-id");
+CodeInterpreterSessionInfo session = codeInterpreterClient.getSession("ci-name", "session-id");
 ```
 
 #### stopSession — 关闭会话
 
 ```java
-boolean success = client.stopSession();
+boolean success = codeInterpreterClient.stopSession();
 ```
 
 ### 数据面：代码执行
@@ -308,7 +321,7 @@ boolean success = client.stopSession();
 #### executeCode — 执行代码
 
 ```java
-Map<String, Object> result = client.executeCode(
+Map<String, Object> result = codeInterpreterClient.executeCode(
     "print(1+1)",       // code: 代码字符串
     "python",           // language: 编程语言
     false               // clearContext: 是否清除上下文
@@ -318,13 +331,13 @@ Map<String, Object> result = client.executeCode(
 #### executeCommand — 执行 Shell 命令
 
 ```java
-Map<String, Object> result = client.executeCommand("echo hello");
+Map<String, Object> result = codeInterpreterClient.executeCommand("echo hello");
 ```
 
 #### invoke — 通用调用
 
 ```java
-Map<String, Object> result = client.invoke("execute_code", Map.of(
+Map<String, Object> result = codeInterpreterClient.invoke("execute_code", Map.of(
     "code", "print(1+1)",
     "language", "python",
     "clear_context", false
@@ -336,7 +349,7 @@ Map<String, Object> result = client.invoke("execute_code", Map.of(
 #### uploadFile — 上传单个文件
 
 ```java
-Map<String, Object> result = client.uploadFile(
+Map<String, Object> result = codeInterpreterClient.uploadFile(
     "/home/user/test.txt",  // path: 沙箱内路径
     "file content",          // content: 文件内容
     "description"            // description: 文件描述
@@ -350,19 +363,19 @@ List<Map<String, String>> files = List.of(
     Map.of("path", "/home/user/a.txt", "content", "content a"),
     Map.of("path", "/home/user/b.txt", "content", "content b")
 );
-Map<String, Object> result = client.uploadFiles(files);
+Map<String, Object> result = codeInterpreterClient.uploadFiles(files);
 ```
 
 #### downloadFile — 下载单个文件
 
 ```java
-Object content = client.downloadFile("/home/user/test.txt");
+Object content = codeInterpreterClient.downloadFile("/home/user/test.txt");
 ```
 
 #### downloadFiles — 下载多个文件
 
 ```java
-Map<String, Object> result = client.downloadFiles(List.of("/home/user/a.txt", "/home/user/b.txt"));
+Map<String, Object> result = codeInterpreterClient.downloadFiles(List.of("/home/user/a.txt", "/home/user/b.txt"));
 ```
 
 文件路径被限制在沙箱默认目录 `/home/user` 下：相对路径会在该目录解析，绝对路径必须位于该目录内，包含控制字符或规范化后越界的 `..` 路径会被拒绝。HTTP 客户端默认将单次请求体和响应体分别限制为 64 MiB；大文件应拆分，并同时遵守服务端配额。
@@ -372,14 +385,14 @@ Map<String, Object> result = client.downloadFiles(List.of("/home/user/a.txt", "/
 #### installPackages — 安装包
 
 ```java
-Map<String, Object> result = client.installPackages(List.of("numpy", "pandas"), false);
+Map<String, Object> result = codeInterpreterClient.installPackages(List.of("numpy", "pandas"), false);
 // packages, upgrade
 ```
 
 #### clearContext — 清除上下文
 
 ```java
-Map<String, Object> result = client.clearContext();
+Map<String, Object> result = codeInterpreterClient.clearContext();
 ```
 
 ## CodeSession 上下文管理器
@@ -387,8 +400,8 @@ Map<String, Object> result = client.clearContext();
 ```java
 // 基本用法
 try (CodeSession session = CodeSession.start(region, ciName, sessionName)) {
-    CodeInterpreterClient client = session.getClient();
-    // 使用 client 执行操作...
+    CodeInterpreterClient codeInterpreterClient = session.getClient();
+    // 使用 codeInterpreterClient 执行操作...
 }
 // 自动调用 stopSession()
 

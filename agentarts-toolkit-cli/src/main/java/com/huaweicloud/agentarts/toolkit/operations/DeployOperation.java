@@ -27,8 +27,10 @@ import com.huaweicloud.sdk.agentarts.v1.model.CoreRunEnvironmentVariable;
 import com.huaweicloud.sdk.agentarts.v1.model.CoreRunFileTransferConfig;
 import com.huaweicloud.sdk.agentarts.v1.model.CoreRunInvokeConfig;
 import com.huaweicloud.sdk.agentarts.v1.model.CoreRunObservability;
+import com.huaweicloud.sdk.agentarts.v1.model.CoreRunOutboundNetwork;
 import com.huaweicloud.sdk.agentarts.v1.model.CoreRunStorageConfig;
 import com.huaweicloud.sdk.agentarts.v1.model.CoreRunTagItem;
+import com.huaweicloud.sdk.agentarts.v1.model.CoreRunVpcConfig;
 import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreRuntimeRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreRuntimeRequestBody;
 import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimesRequest;
@@ -111,22 +113,22 @@ public class DeployOperation {
             throw new IllegalStateException("Agent '" + agentKey + "' is missing its base configuration");
         }
 
-        // Explicit --platform wins, then the configured base.platform, then the host architecture.
-        // Hardcoding arm64 here broke deployment on x86_64 hosts: the legacy builder produced an
-        // amd64 base layer and rejected the arm64 target.
-        String configuredPlatform = agentCfg.getBase().getPlatform();
-        String actualPlatform = (platform != null && !platform.isBlank()) ? platform
-                : (configuredPlatform != null && !configuredPlatform.isBlank()) ? configuredPlatform
-                : HostArch.detectPlatform();
-        if (!actualPlatform.matches("^[a-zA-Z0-9][a-zA-Z0-9._-]*/[a-zA-Z0-9][a-zA-Z0-9._-]*$")) {
-            throw new IllegalArgumentException("platform must be in os/arch format (e.g. linux/amd64, linux/arm64)");
-        }
-
         String actualAgentName = agentCfg.getBase().getName() != null
                 ? agentCfg.getBase().getName() : agentKey;
         String region = (agentCfg.getBase().getRegion() != null && !agentCfg.getBase().getRegion().isBlank())
                 ? agentCfg.getBase().getRegion() : Constants.getRegion();
         RuntimeConfig runtimeCfg = agentCfg.getRuntime() != null ? agentCfg.getRuntime() : new RuntimeConfig();
+
+        // The image platform must match the runtime architecture sent on create.
+        // Older init templates wrote platform=linux/amd64 together with arch=arm64;
+        // the legacy deploy ignored base.platform, so it never surfaced. Derive the
+        // platform from arch and reject contradictory explicit/configured values.
+        String actualArch = resolveArch(runtimeCfg.getArch());
+        runtimeCfg.setArch(actualArch);
+        String requestedPlatform = (platform != null && !platform.isBlank()) ? platform
+                : agentCfg.getBase().getPlatform();
+        String actualPlatform = resolvePlatform(requestedPlatform, actualArch);
+
         int servicePort = (runtimeCfg.getInvokeConfig() != null) ? runtimeCfg.getInvokeConfig().getPort() : 8080;
 
         System.out.println("Deploy Configuration:");
@@ -329,7 +331,9 @@ public class DeployOperation {
      */
     private static CoreRunAgentRuntimeBasicEx findByName(ControlPlaneClient control, String name) {
         ListCoreRuntimesResponseEx response = control.invoke(
-                new ListCoreRuntimesRequest().withName(name).withOffset(1).withLimit(10),
+                new ListCoreRuntimesRequest().withName(name)
+                        .withMatchType(ListCoreRuntimesRequest.MatchTypeEnum.EXACT)
+                        .withOffset(1).withLimit(10),
                 ListCoreRuntimesMeta.listCoreRuntimes);
         if (response.getItems() == null) {
             return null;
@@ -356,12 +360,12 @@ public class DeployOperation {
         CreateCoreRuntimeRequestBody body = new CreateCoreRuntimeRequestBody()
                 .withName(payload.getName())
                 .withDescription(payload.getDescription())
-                .withArtifactSource(convert(payload.getArtifactSource(), CoreRunArtifactSource.class))
+                .withArtifactSource(toArtifactSource(payload.getArtifactSource()))
                 .withEnvironmentVariables(toEnvironmentVariables(payload.getEnvironmentVariables()))
                 .withIdentityConfiguration(
                         convert(payload.getIdentityConfiguration(), CoreRunIdentityCreateReqBodyEx.class))
                 .withExecutionAgencyName(payload.getExecutionAgencyName())
-                .withNetworkConfig(convert(payload.getNetworkConfig(), CoreRunOutboundNetworkEx.class))
+                .withNetworkConfig(toNetworkConfig(payload.getNetworkConfig()))
                 .withAgentGatewayId(toUuid(payload.getAgentGatewayId()))
                 .withInvokeConfig(toCreateInvokeConfig(payload.getInvokeConfig()))
                 .withObservability(convert(payload.getObservability(), CoreRunObservability.class))
@@ -384,7 +388,7 @@ public class DeployOperation {
     static UpdateCoreRuntimeRequestBody toUpdateBody(CreateAgentRequest payload) {
         return new UpdateCoreRuntimeRequestBody()
                 .withDescription(payload.getDescription())
-                .withArtifactSource(convert(payload.getArtifactSource(), CoreRunArtifactSource.class))
+                .withArtifactSource(toArtifactSource(payload.getArtifactSource()))
                 .withEnvironmentVariables(toEnvironmentVariables(payload.getEnvironmentVariables()))
                 .withInvokeConfig(toUpdateInvokeConfig(payload.getInvokeConfig()))
                 .withObservability(convert(payload.getObservability(), CoreRunObservability.class))
@@ -419,6 +423,154 @@ public class DeployOperation {
         invoke.setPort(toInteger(invokeConfig.get("port")));
         invoke.setProtocol(UpdateCoreRunInvokeConfig.ProtocolEnum.fromValue(asString(invokeConfig.get("protocol"))));
         return invoke;
+    }
+
+    /** Canonical runtime architecture, defaulting to the host when unset. */
+    static String resolveArch(String configuredArch) {
+        return (configuredArch == null || configuredArch.isBlank())
+                ? HostArch.detectArch() : HostArch.normalizeArch(configuredArch);
+    }
+
+    /**
+     * Derive the Docker platform from the runtime architecture. A requested platform
+     * (CLI flag or {@code base.platform}) must agree with it; a mismatch is rejected instead of
+     * producing an image whose architecture differs from the runtime.
+     */
+    static String resolvePlatform(String requestedPlatform, String arch) {
+        String derived = HostArch.platformForArch(arch);
+        if (requestedPlatform != null && !requestedPlatform.isBlank()
+                && !requestedPlatform.trim().equals(derived)) {
+            throw new IllegalArgumentException("platform '" + requestedPlatform
+                    + "' conflicts with runtime.arch '" + arch + "' (expected " + derived
+                    + "). Update .agentarts_config.yaml or --platform so both target the same architecture.");
+        }
+        return derived;
+    }
+
+    /**
+     * Bind {@code runtime.artifact_source} to the generated model without silently dropping keys.
+     * The generated model only declares {@code url}/{@code commands}; values it cannot carry must
+     * fail loudly instead of producing a deployment that differs from the user's configuration.
+     */
+    static CoreRunArtifactSource toArtifactSource(Map<String, Object> source) {
+        if (source == null) {
+            return null;
+        }
+        CoreRunArtifactSource result = new CoreRunArtifactSource();
+        for (Map.Entry<String, Object> entry : source.entrySet()) {
+            String key = entry.getKey();
+            Object value = entry.getValue();
+            if (value == null) {
+                continue;
+            }
+            switch (key) {
+                case "url":
+                    result.setUrl(asString(value));
+                    break;
+                case "commands":
+                    result.setCommands(toStringList("runtime.artifact_source.commands", value));
+                    break;
+                case "swr_instance_id":
+                    throw new IllegalArgumentException(
+                            "runtime.artifact_source.swr_instance_id is not supported by the generated SDK; "
+                                    + "remove it or use runtime.artifact_source.url");
+                default:
+                    throw new IllegalArgumentException(
+                            "Unsupported runtime.artifact_source field: " + key);
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Bind {@code runtime.network_config} explicitly, mapping the template's legacy
+     * {@code security_group_id} key to the generated {@code security_group_ids} field and rejecting
+     * keys that would otherwise be dropped by the mapper.
+     */
+    static CoreRunOutboundNetworkEx toNetworkConfig(Map<String, Object> source) {
+        if (source == null) {
+            return null;
+        }
+        CoreRunOutboundNetworkEx result = new CoreRunOutboundNetworkEx();
+        for (Map.Entry<String, Object> entry : source.entrySet()) {
+            String key = entry.getKey();
+            Object value = entry.getValue();
+            if (value == null) {
+                continue;
+            }
+            switch (key) {
+                case "network_mode":
+                    result.setNetworkMode(CoreRunOutboundNetwork.NetworkModeEnum.fromValue(asString(value)));
+                    break;
+                case "vpc_config":
+                    if (!(value instanceof Map)) {
+                        throw new IllegalArgumentException("runtime.network_config.vpc_config must be an object");
+                    }
+                    result.setVpcConfig(toVpcConfig(asMap(value)));
+                    break;
+                default:
+                    throw new IllegalArgumentException(
+                            "Unsupported runtime.network_config field: " + key);
+            }
+        }
+        return result;
+    }
+
+    private static CoreRunVpcConfig toVpcConfig(Map<String, Object> vpc) {
+        if (vpc == null) {
+            return null;
+        }
+        Object pluralGroups = vpc.get("security_group_ids");
+        Object singularGroup = vpc.get("security_group_id");
+        if (pluralGroups != null && singularGroup != null) {
+            throw new IllegalArgumentException(
+                    "runtime.network_config.vpc_config must use either security_group_id or "
+                            + "security_group_ids, not both");
+        }
+        CoreRunVpcConfig result = new CoreRunVpcConfig();
+        for (Map.Entry<String, Object> entry : vpc.entrySet()) {
+            String key = entry.getKey();
+            Object value = entry.getValue();
+            if (value == null) {
+                continue;
+            }
+            switch (key) {
+                case "vpc_id":
+                    result.setVpcId(asString(value));
+                    break;
+                case "subnet_id":
+                    result.setSubnetId(asString(value));
+                    break;
+                case "security_group_id":
+                case "security_group_ids":
+                    List<String> groups = toStringList("runtime.network_config.vpc_config." + key, value);
+                    if (!groups.isEmpty()) {
+                        result.setSecurityGroupIds(groups);
+                    }
+                    break;
+                default:
+                    throw new IllegalArgumentException(
+                            "Unsupported runtime.network_config.vpc_config field: " + key);
+            }
+        }
+        return result;
+    }
+
+    private static List<String> toStringList(String field, Object value) {
+        if (value instanceof String) {
+            return List.of((String) value);
+        }
+        if (!(value instanceof List)) {
+            throw new IllegalArgumentException(field + " must be a string or a list of strings");
+        }
+        List<String> result = new ArrayList<>();
+        for (Object item : (List<?>) value) {
+            if (!(item instanceof String)) {
+                throw new IllegalArgumentException(field + " must contain only strings");
+            }
+            result.add((String) item);
+        }
+        return result;
     }
 
     private static <T> T convert(Map<String, Object> source, Class<T> type) {

@@ -81,7 +81,9 @@ public class DestroyOperation {
      */
     private static CoreRunAgentRuntimeBasicEx findByName(ControlPlaneClient control, String name) {
         ListCoreRuntimesResponseEx response = control.invoke(
-                new ListCoreRuntimesRequest().withName(name).withOffset(1).withLimit(10),
+                new ListCoreRuntimesRequest().withName(name)
+                        .withMatchType(ListCoreRuntimesRequest.MatchTypeEnum.EXACT)
+                        .withOffset(1).withLimit(10),
                 ListCoreRuntimesMeta.listCoreRuntimes);
         if (response.getItems() == null) {
             return null;

@@ -121,7 +121,12 @@ public final class RuntimeResolver {
 
         UUID runtimeId = null;
         if (JsonUtils.isNotBlank(agentId)) {
-            runtimeId = UUID.fromString(agentId);
+            try {
+                runtimeId = UUID.fromString(agentId);
+            } catch (IllegalArgumentException e) {
+                throw new IllegalStateException(
+                        "agent_id '" + agentId + "' is not a valid UUID", e);
+            }
         }
         if (runtimeId == null && JsonUtils.isNotBlank(agentName)) {
             runtimeId = findIdByName(control, agentName);
@@ -151,7 +156,9 @@ public final class RuntimeResolver {
      */
     private static UUID findIdByName(ControlPlaneClient control, String name) {
         ListCoreRuntimesResponseEx response = control.invoke(
-                new ListCoreRuntimesRequest().withName(name).withOffset(1).withLimit(10),
+                new ListCoreRuntimesRequest().withName(name)
+                        .withMatchType(ListCoreRuntimesRequest.MatchTypeEnum.EXACT)
+                        .withOffset(1).withLimit(10),
                 ListCoreRuntimesMeta.listCoreRuntimes);
         if (response.getItems() == null) {
             return null;

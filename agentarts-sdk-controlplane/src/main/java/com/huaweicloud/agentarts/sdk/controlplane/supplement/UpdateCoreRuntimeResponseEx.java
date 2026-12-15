@@ -12,8 +12,8 @@ import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreRuntimeResponse;
  * the response (see {@link CoreRunAgentRuntimeEx}). Because this change must go to test (转测) before
  * upstream catches up, the response is supplied here temporarily.</p>
  *
- * <p>The generated response carries its 11 fields <em>directly</em> — there is no {@code body}
- * wrapper — and they are the same 11 fields {@code CreateCoreRuntimeResponse} declares, so this class
+ * <p>The generated response carries its 12 fields <em>directly</em> — there is no {@code body}
+ * wrapper — and they are the same 12 fields {@code CreateCoreRuntimeResponse} declares, so this class
  * adds no fields of its own: it extends {@link CoreRunAgentRuntimeEx}, which mirrors that exact flat
  * shape with the URN as a {@code String}. It exists only to give
  * {@link UpdateCoreRuntimeMeta#updateCoreRuntime} its own response type.</p>

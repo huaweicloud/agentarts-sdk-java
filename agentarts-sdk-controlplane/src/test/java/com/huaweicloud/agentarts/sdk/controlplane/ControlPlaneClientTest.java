@@ -234,6 +234,32 @@ class ControlPlaneClientTest {
     }
 
     @Test
+    void invokeAppliesConfiguredRetryOnTimeoutFailure() throws Exception {
+        ControlPlaneClient cp = new ControlPlaneClient(REGION, false, testProvider(), 30, 2);
+        HcClient hc = injectMockHc(cp);
+        ListCoreRuntimesResponseEx response = new ListCoreRuntimesResponseEx();
+        when(hc.syncInvokeHttp(any(ListCoreRuntimesRequest.class), eq(ListCoreRuntimesMeta.listCoreRuntimes),
+                any(SdkExchange.class), any()))
+                .thenThrow(new CallTimeoutException("read timed out"))
+                .thenReturn(response);
+
+        ListCoreRuntimesResponseEx result = cp.invoke(
+                new ListCoreRuntimesRequest().withName("demo"), ListCoreRuntimesMeta.listCoreRuntimes);
+
+        assertSame(response, result);
+        verify(hc, times(2)).syncInvokeHttp(any(ListCoreRuntimesRequest.class),
+                eq(ListCoreRuntimesMeta.listCoreRuntimes), any(SdkExchange.class), any());
+    }
+
+    @Test
+    void rejectsNonPositiveTimeout() {
+        assertThrows(IllegalArgumentException.class,
+                () -> new ControlPlaneClient(REGION, false, testProvider(), 0, 0));
+        assertThrows(IllegalArgumentException.class,
+                () -> new ControlPlaneClient(REGION, false, testProvider(), -1, 0));
+    }
+
+    @Test
     void invokeMakesExactlyOneAttemptWhenRetryTimesIsZero() throws Exception {
         ControlPlaneClient cp = new ControlPlaneClient(REGION, false, testProvider(), 30, 0);
         HcClient hc = injectMockHc(cp);

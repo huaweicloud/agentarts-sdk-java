@@ -467,6 +467,7 @@ class DeployOperationControlPlaneTest {
         ArgumentCaptor<ListCoreRuntimesRequest> captor = ArgumentCaptor.forClass(ListCoreRuntimesRequest.class);
         verify(m).invoke(captor.capture(), eq(ListCoreRuntimesMeta.listCoreRuntimes));
         assertEquals(NAME, captor.getValue().getName());
+        assertEquals(ListCoreRuntimesRequest.MatchTypeEnum.EXACT, captor.getValue().getMatchType());
         assertEquals(1, captor.getValue().getOffset());
         assertEquals(10, captor.getValue().getLimit());
     }

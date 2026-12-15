@@ -8,7 +8,7 @@ import com.huaweicloud.sdk.agentarts.v1.model.CoreRunInvokeConfig;
  * TEMPORARY SUPPLEMENT — create-path {@code invoke_config.url_match_type}.
  *
  * <p>Upstream has not yet released {@code url_match_type} on the generated
- * {@link CoreRunInvokeConfig} (3.1.225 carries only {@code port}, {@code protocol} and
+ * {@link CoreRunInvokeConfig} (3.1.226 carries only {@code port}, {@code protocol} and
  * {@code file_transfer_config}); the field only exists on the response model
  * {@code CoreRunInvokeConfigResp}. The CLI has always sent it, so dropping it would silently
  * change deployment behaviour. Because this change must go to test (转测) before upstream catches

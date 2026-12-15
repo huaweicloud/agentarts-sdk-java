@@ -72,12 +72,16 @@ public class ControlPlaneClient {
      * @param region                Huawei Cloud region; falls back to {@link Constants#getRegion()}
      * @param ignoreSslVerification whether to skip TLS certificate verification
      * @param credentialProvider    credential source resolved through the shared provider chain
-     * @param timeoutSeconds        connection and read timeout in seconds
-     * @param retryTimes            retry count for connection failures, 0..30
+     * @param timeoutSeconds        connection and read timeout in seconds, must be positive
+     * @param retryTimes            retry count for connection/timeout failures, 0..30
      */
     public ControlPlaneClient(String region, boolean ignoreSslVerification,
                               ICredentialProvider credentialProvider,
                               int timeoutSeconds, int retryTimes) {
+        if (timeoutSeconds <= 0) {
+            throw new IllegalArgumentException(
+                    "timeoutSeconds must be positive, got " + timeoutSeconds);
+        }
         if (retryTimes < 0 || retryTimes > MAX_RETRY_TIMES) {
             throw new IllegalArgumentException(
                     "retryTimes must be between 0 and " + MAX_RETRY_TIMES + ", got " + retryTimes);
@@ -121,11 +125,12 @@ public class ControlPlaneClient {
     }
 
     /**
-     * Applies this client's retry policy to a generated invoker. Only connection failures
-     * are retried; service-side errors keep the upstream semantics.
+     * Applies this client's retry policy to a generated invoker. Only connection and timeout
+     * failures are retried; service-side errors keep the upstream semantics.
      */
     public <R, S> SyncInvoker<R, S> withRetry(SyncInvoker<R, S> invoker) {
-        return invoker.withRetry(retryTimes, (response, exception) -> exception instanceof ConnectionException);
+        return invoker.withRetry(retryTimes, (response, exception) ->
+                exception instanceof ConnectionException || exception instanceof RequestTimeoutException);
     }
 
     /**

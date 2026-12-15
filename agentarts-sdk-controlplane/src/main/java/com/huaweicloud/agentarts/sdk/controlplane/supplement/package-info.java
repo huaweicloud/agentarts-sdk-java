@@ -9,7 +9,7 @@
  * document these classes in user guides.</p>
  *
  * <p><b>Why this package exists.</b> The CLI management-plane migration must reuse the upstream
- * generated SDK (huaweicloud-sdk-agentarts 3.1.225) through
+ * generated SDK (huaweicloud-sdk-agentarts 3.1.226) through
  * {@link com.huaweicloud.agentarts.sdk.controlplane.ControlPlaneClient}. A handful of request and
  * response fields the CLI already sends/reads are still missing from the generated models. Upstream
  * has <em>not</em> fixed those gaps yet, and this change has to go to test (转测) now. So the missing
@@ -38,11 +38,13 @@
  *
  * <p><b>Gateway / memory CLI groups.</b> The {@code gateway} and {@code memory} subcommands call the
  * generated {@code AgentArtsClient} methods directly (wrapped by
- * {@code ControlPlaneClient.invoke(String, SyncInvoker)}) wherever the generated response round-trips
- * the service wire losslessly — verified live for {@code ListCoreGateways}, {@code DeleteCoreGateway},
+ * {@code ControlPlaneClient.invoke(String, SyncInvoker)}) wherever the generated response preserves
+ * the fields the CLI renders — verified live for {@code ListCoreGateways}, {@code DeleteCoreGateway},
  * {@code CreateCoreGatewayTarget}, {@code ShowCoreGatewayTarget}, {@code UpdateCoreGatewayTarget},
- * {@code DeleteCoreGatewayTarget}, {@code CreateCoreSpaceApiKey} and {@code DeleteCoreSpace}. The
- * remaining operations have measured functional gaps and use minimal typed supplements instead of the
+ * {@code DeleteCoreGatewayTarget}, {@code CreateCoreSpaceApiKey} and {@code DeleteCoreSpace}. Gateway
+ * target responses preserve the API contract fields, but unknown keys inside a user-supplied
+ * {@code target_configuration} are not reproduced in the response (mirroring the typed request tree).
+ * The remaining operations have measured functional gaps and use minimal typed supplements instead of the
  * deleted raw-JSON catch-all: gateway show/create/update call the generated invokers directly
  * (key order / empty-string vpc ids are presentation-only and not required to match byte-for-byte);
  * {@code ListCoreGatewayTargets} also uses the generated invoker directly (the undocumented item

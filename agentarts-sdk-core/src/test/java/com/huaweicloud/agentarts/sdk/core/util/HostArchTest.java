@@ -64,4 +64,25 @@ class HostArchTest {
             assertEquals(expected, HostArch.detectPlatform());
         }
     }
+
+    @Test
+    void normalizeArchAcceptsAliases() {
+        assertEquals("arm64", HostArch.normalizeArch("aarch64"));
+        assertEquals("arm64", HostArch.normalizeArch("ARM64"));
+        assertEquals("x86_64", HostArch.normalizeArch("amd64"));
+        assertEquals("x86_64", HostArch.normalizeArch("x64"));
+    }
+
+    @Test
+    void platformForArchMapsToDockerValues() {
+        assertEquals("linux/arm64", HostArch.platformForArch("arm64"));
+        assertEquals("linux/amd64", HostArch.platformForArch("x86_64"));
+        assertEquals("linux/amd64", HostArch.platformForArch("amd64"));
+    }
+
+    @Test
+    void platformForArchRejectsUnknownArch() {
+        org.junit.jupiter.api.Assertions.assertThrows(
+                IllegalArgumentException.class, () -> HostArch.platformForArch("sparc"));
+    }
 }

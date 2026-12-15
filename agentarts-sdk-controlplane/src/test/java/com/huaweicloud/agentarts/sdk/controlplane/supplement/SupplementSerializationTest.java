@@ -63,6 +63,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class SupplementSerializationTest {
 
     @Test
+    void gatewayRawResponsePreservesUnknownKeysAndOrder() {
+        String json = "{\"gateway_id\":\"gw-1\",\"unknown\":\"keep\",\"name\":\"gw\"}";
+
+        CoreGatewayRawResponseEx response = JsonUtils.toObject(json, CoreGatewayRawResponseEx.class);
+
+        assertEquals(List.of("gateway_id", "unknown", "name"),
+                new ArrayList<>(response.getValues().keySet()));
+        assertEquals("keep", response.getValues().get("unknown"));
+    }
+
+    @Test
     void gatewayTargetResponsePreservesUnknownConfigurationKeys() {
         String json = "{\"target\":{\"target_id\":\"target-1\","
                 + "\"target_configuration\":{\"mcp_server\":{\"url\":\"u\"},\"custom\":\"keep\"}}}";

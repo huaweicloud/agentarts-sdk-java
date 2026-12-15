@@ -43,8 +43,10 @@ public class ControlPlaneClient {
     private static final int MAX_RETRY_TIMES = 30;
 
     private final AgentArtsClient syncClient;
-    private final AgentArtsAsyncClient asyncClient;
+    private AgentArtsAsyncClient asyncClient;
     private final HcClient hcClient;
+    private final BasicCredentials credentials;
+    private final HttpConfig httpConfig;
     private final String region;
     private final String endpoint;
     private final int timeoutSeconds;
@@ -98,6 +100,8 @@ public class ControlPlaneClient {
         httpConfig.setIgnoreSSLVerification(ignoreSslVerification);
 
         BasicCredentials credentials = CredentialProviders.resolveBasic(credentialProvider);
+        this.credentials = credentials;
+        this.httpConfig = httpConfig;
 
         // The sync client is built through a thin AgentArtsClient subclass purely so the shared
         // HcClient can be exposed (see getHcClient()). Same builder, same credentials, same
@@ -110,11 +114,9 @@ public class ControlPlaneClient {
         this.syncClient = builtSyncClient;
         this.hcClient = builtSyncClient.sharedHcClient();
 
-        this.asyncClient = new ClientBuilder<>(AgentArtsAsyncClient::new)
-                .withCredential(credentials)
-                .withHttpConfig(httpConfig)
-                .withEndpoint(this.endpoint)
-                .build();
+        // The async client owns a separate HcClient (the upstream async client type cannot share
+        // the sync one). Build it lazily so CLI commands that never use async calls do not allocate
+        // a second connection pool.
 
         // Credential source is a type name only; AK/SK must never reach the log.
         LOG.info("ControlPlaneClient ready: region={} endpoint={} timeoutSeconds={} retryTimes={} "
@@ -220,8 +222,15 @@ public class ControlPlaneClient {
         return syncClient;
     }
 
-    /** Generated asynchronous client returning {@code CompletableFuture}. */
-    public AgentArtsAsyncClient getAsyncClient() {
+    /** Generated asynchronous client returning {@code CompletableFuture}; built on first use. */
+    public synchronized AgentArtsAsyncClient getAsyncClient() {
+        if (asyncClient == null) {
+            asyncClient = new ClientBuilder<>(AgentArtsAsyncClient::new)
+                    .withCredential(credentials)
+                    .withHttpConfig(httpConfig)
+                    .withEndpoint(endpoint)
+                    .build();
+        }
         return asyncClient;
     }
 

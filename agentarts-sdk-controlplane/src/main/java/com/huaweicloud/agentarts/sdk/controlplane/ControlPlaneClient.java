@@ -132,7 +132,9 @@ public class ControlPlaneClient {
      */
     public <R, S> SyncInvoker<R, S> withRetry(SyncInvoker<R, S> invoker) {
         return invoker.withRetry(retryTimes, (response, exception) ->
-                exception instanceof ConnectionException || exception instanceof RequestTimeoutException);
+                exception instanceof RequestTimeoutException
+                        || (exception instanceof ConnectionException
+                        && !(exception instanceof SslHandShakeException)));
     }
 
     /**

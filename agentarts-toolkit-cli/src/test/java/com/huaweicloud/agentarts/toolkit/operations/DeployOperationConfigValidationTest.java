@@ -16,11 +16,13 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 class DeployOperationConfigValidationTest {
 
     @Test
-    void derivesPlatformFromArchAndRejectsConflicts() {
-        assertEquals("linux/arm64", DeployOperation.resolvePlatform(null, "arm64"));
-        assertEquals("linux/amd64", DeployOperation.resolvePlatform("linux/amd64", "x86_64"));
+    void derivesPlatformFromArchAndRejectsExplicitConflicts() {
+        assertEquals("linux/arm64", DeployOperation.resolvePlatform(null, null, "arm64"));
+        assertEquals("linux/amd64", DeployOperation.resolvePlatform(null, "linux/amd64", "x86_64"));
+        assertEquals("linux/arm64",
+                DeployOperation.resolvePlatform(null, "linux/amd64", "arm64"));
         assertThrows(IllegalArgumentException.class,
-                () -> DeployOperation.resolvePlatform("linux/amd64", "arm64"));
+                () -> DeployOperation.resolvePlatform("linux/amd64", null, "arm64"));
     }
 
     @Test

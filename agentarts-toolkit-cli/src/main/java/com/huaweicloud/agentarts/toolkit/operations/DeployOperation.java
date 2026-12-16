@@ -125,9 +125,8 @@ public class DeployOperation {
         // platform from arch and reject contradictory explicit/configured values.
         String actualArch = resolveArch(runtimeCfg.getArch());
         runtimeCfg.setArch(actualArch);
-        String requestedPlatform = (platform != null && !platform.isBlank()) ? platform
-                : agentCfg.getBase().getPlatform();
-        String actualPlatform = resolvePlatform(requestedPlatform, actualArch);
+        String actualPlatform = resolvePlatform(
+                platform, agentCfg.getBase().getPlatform(), actualArch);
 
         int servicePort = (runtimeCfg.getInvokeConfig() != null) ? runtimeCfg.getInvokeConfig().getPort() : 8080;
 
@@ -436,13 +435,21 @@ public class DeployOperation {
      * (CLI flag or {@code base.platform}) must agree with it; a mismatch is rejected instead of
      * producing an image whose architecture differs from the runtime.
      */
-    static String resolvePlatform(String requestedPlatform, String arch) {
+    static String resolvePlatform(String explicitPlatform, String configuredPlatform, String arch) {
         String derived = HostArch.platformForArch(arch);
-        if (requestedPlatform != null && !requestedPlatform.isBlank()
-                && !requestedPlatform.trim().equals(derived)) {
-            throw new IllegalArgumentException("platform '" + requestedPlatform
+        if (explicitPlatform != null && !explicitPlatform.isBlank()
+                && !explicitPlatform.trim().equals(derived)) {
+            throw new IllegalArgumentException("platform '" + explicitPlatform
                     + "' conflicts with runtime.arch '" + arch + "' (expected " + derived
-                    + "). Update .agentarts_config.yaml or --platform so both target the same architecture.");
+                    + "). Update --platform so both target the same architecture.");
+        }
+        if (configuredPlatform != null && !configuredPlatform.isBlank()
+                && !configuredPlatform.trim().equals(derived)) {
+            // Old init templates wrote platform=linux/amd64 together with arch=arm64. The
+            // runtime architecture is authoritative; correct the stale value instead of
+            // blocking the deployment.
+            System.out.println("Warning: base.platform '" + configuredPlatform
+                    + "' conflicts with runtime.arch '" + arch + "'; using " + derived + ".");
         }
         return derived;
     }

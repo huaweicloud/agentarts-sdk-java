@@ -386,7 +386,7 @@ public class GatewayClient implements AutoCloseable {
                     .getHttpStatusCode() == 409;
         }
         String msg = e.getMessage() == null ? "" : e.getMessage();
-        return msg.contains("409") || msg.contains("already exists");
+        return msg.matches("(?is).*\\b409\\s+Conflict\\b.*");
     }
 
     private IamClient buildIamClient() {

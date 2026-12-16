@@ -260,6 +260,21 @@ class ControlPlaneClientTest {
     }
 
     @Test
+    void invokeDoesNotRetrySslHandshakeFailures() throws Exception {
+        ControlPlaneClient cp = new ControlPlaneClient(REGION, false, testProvider(), 30, 2);
+        HcClient hc = injectMockHc(cp);
+        when(hc.syncInvokeHttp(any(ListCoreRuntimesRequest.class), eq(ListCoreRuntimesMeta.listCoreRuntimes),
+                any(SdkExchange.class), any()))
+                .thenThrow(new SslHandShakeException("handshake failed"));
+
+        assertThrows(SslHandShakeException.class, () -> cp.invoke(
+                new ListCoreRuntimesRequest(), ListCoreRuntimesMeta.listCoreRuntimes));
+
+        verify(hc, times(1)).syncInvokeHttp(any(ListCoreRuntimesRequest.class),
+                eq(ListCoreRuntimesMeta.listCoreRuntimes), any(SdkExchange.class), any());
+    }
+
+    @Test
     void invokeMakesExactlyOneAttemptWhenRetryTimesIsZero() throws Exception {
         ControlPlaneClient cp = new ControlPlaneClient(REGION, false, testProvider(), 30, 0);
         HcClient hc = injectMockHc(cp);

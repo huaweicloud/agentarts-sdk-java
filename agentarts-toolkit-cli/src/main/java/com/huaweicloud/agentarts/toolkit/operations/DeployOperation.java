@@ -119,14 +119,15 @@ public class DeployOperation {
                 ? agentCfg.getBase().getRegion() : Constants.getRegion();
         RuntimeConfig runtimeCfg = agentCfg.getRuntime() != null ? agentCfg.getRuntime() : new RuntimeConfig();
 
-        // The image platform must match the runtime architecture sent on create.
-        // Older init templates wrote platform=linux/amd64 together with arch=arm64;
-        // the legacy deploy ignored base.platform, so it never surfaced. Derive the
-        // platform from arch and reject contradictory explicit/configured values.
         String actualArch = resolveArch(runtimeCfg.getArch());
         runtimeCfg.setArch(actualArch);
-        String actualPlatform = resolvePlatform(
-                platform, agentCfg.getBase().getPlatform(), actualArch);
+        // Only an image built here for the cloud runtime must match the runtime architecture.
+        // A local image, a pre-built image (--skip-build) or a configured image URL is not bound
+        // by it, so an explicit platform is used as given there.
+        String configArtifactUrl = configuredArtifactUrl(runtimeCfg);
+        String actualPlatform = (!local && !skipBuild && configArtifactUrl == null)
+                ? resolvePlatform(platform, agentCfg.getBase().getPlatform(), actualArch)
+                : resolveFreePlatform(platform, actualArch);
 
         int servicePort = (runtimeCfg.getInvokeConfig() != null) ? runtimeCfg.getInvokeConfig().getPort() : 8080;
 
@@ -161,14 +162,6 @@ public class DeployOperation {
         }
 
         // ---- Cloud mode ----
-        String configArtifactUrl = null;
-        if (runtimeCfg.getArtifactSource() != null) {
-            Object url = runtimeCfg.getArtifactSource().get("url");
-            if (url != null && !"".equals(url) && !"null".equals(url)) {
-                configArtifactUrl = String.valueOf(url);
-            }
-        }
-
         String finalImage;
         if (skipBuild) {
             if (configArtifactUrl == null) {
@@ -452,6 +445,24 @@ public class DeployOperation {
                     + "' conflicts with runtime.arch '" + arch + "'; using " + derived + ".");
         }
         return derived;
+    }
+
+    /**
+     * Platform for an image that is not bound to the cloud runtime (local mode, {@code --skip-build}
+     * or a configured image URL): the requested platform when given, else the one derived from arch.
+     */
+    static String resolveFreePlatform(String explicitPlatform, String arch) {
+        return (explicitPlatform != null && !explicitPlatform.isBlank())
+                ? explicitPlatform.trim() : HostArch.platformForArch(arch);
+    }
+
+    /** Image URL configured in {@code runtime.artifact_source.url}, or {@code null} when unset. */
+    static String configuredArtifactUrl(RuntimeConfig runtimeCfg) {
+        if (runtimeCfg.getArtifactSource() == null) {
+            return null;
+        }
+        Object url = runtimeCfg.getArtifactSource().get("url");
+        return (url != null && !"".equals(url) && !"null".equals(url)) ? String.valueOf(url) : null;
     }
 
     /**

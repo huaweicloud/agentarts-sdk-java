@@ -275,6 +275,8 @@ public class MemoryCommand implements Runnable {
                         control.getSyncClient().listCoreSpacesInvoker(
                                 new ListCoreSpacesRequest().withLimit(limit).withOffset(offset)));
                 SpaceListResponse listResponse = toSpaceListResponse(response);
+                // The generated list model carries no offset; report the requested one as legacy did.
+                listResponse.setOffset(offset);
                 if (isJson(output)) {
                     CliSupport.printJson(listResponse);
                 } else {

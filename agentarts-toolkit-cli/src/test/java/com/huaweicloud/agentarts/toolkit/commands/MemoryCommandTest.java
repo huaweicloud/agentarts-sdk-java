@@ -245,6 +245,32 @@ class MemoryCommandTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    void listSpacesJsonOutputReportsTheRequestedOffset() throws Exception {
+        // The generated list model has no offset field; the legacy JSON output carried it.
+        String json = "{\"spaces\":[],\"total\":0,\"size\":20,\"offset\":20}";
+        AgentArtsClient api = mock(AgentArtsClient.class);
+        SyncInvoker<ListCoreSpacesRequest, ListCoreSpacesResponse> listInvoker = mock(SyncInvoker.class);
+        when(api.listCoreSpacesInvoker(any(ListCoreSpacesRequest.class))).thenReturn(listInvoker);
+        try (MockedConstruction<ControlPlaneClient> ignored = mockConstruction(ControlPlaneClient.class,
+                (m, ctx) -> {
+                    when(m.getSyncClient()).thenReturn(api);
+                    when(m.invoke(eq("ListCoreSpaces"), any(SyncInvoker.class)))
+                            .thenReturn(spaceListResponse(json));
+                })) {
+            MemoryCommand.List cmd = new MemoryCommand.List();
+            cmd.limit = 20;
+            cmd.offset = 20;
+            cmd.output = "json";
+            cmd.run();
+        }
+        SpaceListResponse printed = com.huaweicloud.agentarts.sdk.core.util.JsonUtils.MAPPER
+                .readValue(stdout(), SpaceListResponse.class);
+        assertEquals(20, printed.getOffset());
+        assertEquals(20, printed.getLimit());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void listSpacesFailureReportsError() {
         AgentArtsClient api = mock(AgentArtsClient.class);
         SyncInvoker<ListCoreSpacesRequest, ListCoreSpacesResponse> listInvoker = mock(SyncInvoker.class);

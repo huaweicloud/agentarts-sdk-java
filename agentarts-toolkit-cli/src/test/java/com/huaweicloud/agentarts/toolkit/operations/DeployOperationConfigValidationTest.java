@@ -35,6 +35,24 @@ class DeployOperationConfigValidationTest {
     }
 
     @Test
+    void freePlatformKeepsAnExplicitPlatformRegardlessOfArch() {
+        // Local mode, --skip-build and a configured image URL build no image for the runtime.
+        assertEquals("linux/amd64", DeployOperation.resolveFreePlatform("linux/amd64", "arm64"));
+        assertEquals("linux/arm64", DeployOperation.resolveFreePlatform(" ", "arm64"));
+    }
+
+    @Test
+    void configuredArtifactUrlIgnoresBlankAndNullPlaceholders() {
+        com.huaweicloud.agentarts.sdk.core.config.RuntimeConfig runtime =
+                new com.huaweicloud.agentarts.sdk.core.config.RuntimeConfig();
+        assertNull(DeployOperation.configuredArtifactUrl(runtime));
+        runtime.setArtifactSource(new LinkedHashMap<>(Map.of("url", "null")));
+        assertNull(DeployOperation.configuredArtifactUrl(runtime));
+        runtime.setArtifactSource(new LinkedHashMap<>(Map.of("url", "swr.example.com/org/agent:v1")));
+        assertEquals("swr.example.com/org/agent:v1", DeployOperation.configuredArtifactUrl(runtime));
+    }
+
+    @Test
     void mapsArtifactSourceKnownFields() {
         Map<String, Object> source = new LinkedHashMap<>();
         source.put("url", "swr.example.com/org/agent:v1");

@@ -73,7 +73,8 @@ public class DeployOperation {
      * @param description agent description (overrides config)
      * @param skipBuild   skip Docker build/push, use the configured artifact URL directly
      * @param skipSsl     skip SSL verification
-     * @param platform    Docker build platform (e.g. "linux/amd64", "linux/arm64"); defaults to "linux/arm64"
+     * @param platform    Docker build platform (e.g. "linux/amd64", "linux/arm64"); defaults to the
+     *                    platform of the runtime architecture (existing runtime, configured arch or host)
      * @return {@code true} on success
      */
     public static boolean deployProject(String agentName, String mode, String imageTag,
@@ -121,13 +122,13 @@ public class DeployOperation {
 
         String actualArch = resolveArch(runtimeCfg.getArch());
         runtimeCfg.setArch(actualArch);
-        // Only an image built here for the cloud runtime must match the runtime architecture.
+        // Only an image built here for the cloud runtime must match the runtime architecture; the
+        // platform is settled once the existing runtime is known (see the cloud mode below).
         // A local image, a pre-built image (--skip-build) or a configured image URL is not bound
         // by it, so an explicit platform is used as given there.
         String configArtifactUrl = configuredArtifactUrl(runtimeCfg);
-        String actualPlatform = (!local && !skipBuild && configArtifactUrl == null)
-                ? resolvePlatform(platform, agentCfg.getBase().getPlatform(), actualArch)
-                : resolveFreePlatform(platform, actualArch);
+        boolean buildsCloudImage = !local && !skipBuild && configArtifactUrl == null;
+        String actualPlatform = buildsCloudImage ? null : resolveFreePlatform(platform, actualArch);
 
         int servicePort = (runtimeCfg.getInvokeConfig() != null) ? runtimeCfg.getInvokeConfig().getPort() : 8080;
 
@@ -162,12 +163,45 @@ public class DeployOperation {
         }
 
         // ---- Cloud mode ----
+        // Validate the inputs before any request is made.
+        SWRConfig swrCfg = agentCfg.getSwrConfig() != null ? agentCfg.getSwrConfig() : new SWRConfig();
+        String finalOrg = (swrOrg != null && !swrOrg.isBlank()) ? swrOrg : swrCfg.getOrganization();
+        String finalRepo = (swrRepo != null && !swrRepo.isBlank()) ? swrRepo : swrCfg.getRepository();
+        if (skipBuild && configArtifactUrl == null) {
+            throw new IllegalStateException("No artifact URL found in configuration. "
+                    + "When using --skip-build, set runtime.artifact_source.url in .agentarts_config.yaml.");
+        }
+        if (buildsCloudImage
+                && (finalOrg == null || finalOrg.isBlank() || finalRepo == null || finalRepo.isBlank())) {
+            throw new IllegalStateException("SWR organization and repository must be configured "
+                    + "(--swr-org/--swr-repo or swr_config in .agentarts_config.yaml).");
+        }
+
+        // Look the runtime up before any image is built: its architecture decides the image
+        // platform (an update cannot change it), and the result is reused by the
+        // create-or-update step below.
+        ControlPlaneClient control = new ControlPlaneClient(region, !verifySsl);
+        CoreRunAgentRuntimeBasicEx existing;
+        try {
+            existing = findByName(control, actualAgentName);
+        } catch (Exception e) {
+            System.err.println("Failed to create runtime: " + e.getMessage());
+            return false;
+        }
+        if (buildsCloudImage) {
+            String runtimeArch = existingRuntimeArch(existing);
+            String explicitPlatform = platform;
+            if (runtimeArch != null && !runtimeArch.equals(actualArch)) {
+                actualArch = alignArchWithRuntime(actualArch, runtimeArch);
+                explicitPlatform = platformMatchingRuntime(explicitPlatform, actualArch);
+            }
+            runtimeCfg.setArch(actualArch);
+            actualPlatform = resolvePlatform(
+                    explicitPlatform, agentCfg.getBase().getPlatform(), actualArch);
+        }
+
         String finalImage;
         if (skipBuild) {
-            if (configArtifactUrl == null) {
-                throw new IllegalStateException("No artifact URL found in configuration. "
-                        + "When using --skip-build, set runtime.artifact_source.url in .agentarts_config.yaml.");
-            }
             finalImage = configArtifactUrl;
             System.out.println("Step 1/1: Using configured image URL " + finalImage + " (--skip-build)");
         } else if (configArtifactUrl != null) {
@@ -175,14 +209,6 @@ public class DeployOperation {
             finalImage = configArtifactUrl;
             System.out.println("Using artifact_source.url from configuration: " + finalImage);
         } else {
-            SWRConfig swrCfg = agentCfg.getSwrConfig() != null ? agentCfg.getSwrConfig() : new SWRConfig();
-            String finalOrg = (swrOrg != null && !swrOrg.isBlank()) ? swrOrg : swrCfg.getOrganization();
-            String finalRepo = (swrRepo != null && !swrRepo.isBlank()) ? swrRepo : swrCfg.getRepository();
-            if (finalOrg == null || finalOrg.isBlank() || finalRepo == null || finalRepo.isBlank()) {
-                throw new IllegalStateException("SWR organization and repository must be configured "
-                        + "(--swr-org/--swr-repo or swr_config in .agentarts_config.yaml).");
-            }
-
             String localImage = actualAgentName + ":" + tag;
             System.out.println("Step 1/5: Building Docker image " + localImage);
             if (!buildProjectAndImage(actualAgentName, tag, projectDir, region, actualPlatform)) {
@@ -238,8 +264,8 @@ public class DeployOperation {
 
         // ---- Runtime create-or-update ----
         System.out.println("Step 5/5: Creating AgentArts runtime for '" + actualAgentName + "'");
-        String runtimeId = createAgentartsRuntime(actualAgentName, finalImage, region,
-                runtimeCfg, description, verifySsl);
+        String runtimeId = createAgentartsRuntime(control, existing, actualAgentName, finalImage,
+                runtimeCfg, description);
         if (runtimeId == null) {
             return false;
         }
@@ -281,16 +307,16 @@ public class DeployOperation {
      * is created server-side but deploy still fails while reading the response. They all still travel
      * through {@code ControlPlaneClient}; drop them once the generated models catch up.</p>
      *
+     * @param existing the runtime found by name beforehand ({@code null} to create), looked up by the
+     *                 caller before the image is built so its architecture can decide the platform
      * @return the runtime id, or {@code null} when the call failed (already reported on stderr)
      */
-    static String createAgentartsRuntime(String agentName, String swrImage, String region,
-                                         RuntimeConfig runtimeCfg, String description,
-                                         boolean verifySsl) {
+    static String createAgentartsRuntime(ControlPlaneClient control, CoreRunAgentRuntimeBasicEx existing,
+                                         String agentName, String swrImage, RuntimeConfig runtimeCfg,
+                                         String description) {
         try {
-            ControlPlaneClient control = new ControlPlaneClient(region, !verifySsl);
             CreateAgentRequest payload = buildCreateRequest(agentName, swrImage, runtimeCfg, description);
 
-            CoreRunAgentRuntimeBasicEx existing = findByName(control, agentName);
             UUID runtimeId;
             if (existing != null) {
                 UpdateCoreRuntimeResponseEx response = control.invoke(
@@ -335,6 +361,41 @@ public class DeployOperation {
                 return item;
             }
         }
+        return null;
+    }
+
+    /** Architecture of an existing runtime (normalized), or {@code null} when it is not reported. */
+    static String existingRuntimeArch(CoreRunAgentRuntimeBasicEx existing) {
+        return (existing == null || existing.getArch() == null) ? null
+                : HostArch.normalizeArch(existing.getArch().getValue());
+    }
+
+    /**
+     * Architecture to build the image for: an update cannot change a runtime's architecture, so
+     * the image follows an existing runtime instead of the configured or host architecture.
+     */
+    static String alignArchWithRuntime(String arch, String runtimeArch) {
+        if (runtimeArch == null || runtimeArch.equals(arch)) {
+            return arch;
+        }
+        System.out.println("Warning: the existing runtime uses architecture '" + runtimeArch
+                + "' while this deploy targets '" + arch + "'; building the image for "
+                + HostArch.platformForArch(runtimeArch) + " because a runtime's architecture cannot be updated.");
+        return runtimeArch;
+    }
+
+    /**
+     * The explicit {@code --platform} to keep once the runtime architecture is authoritative: it is
+     * returned as given when it matches that architecture, otherwise it is ignored with a warning
+     * (an error would wrongly blame a {@code --platform} that matches the existing runtime).
+     */
+    static String platformMatchingRuntime(String explicitPlatform, String runtimeArch) {
+        if (explicitPlatform == null || explicitPlatform.isBlank()
+                || explicitPlatform.trim().equals(HostArch.platformForArch(runtimeArch))) {
+            return explicitPlatform;
+        }
+        System.out.println("Warning: --platform '" + explicitPlatform.trim() + "' is ignored; building the image for "
+                + HostArch.platformForArch(runtimeArch) + " to match the existing runtime.");
         return null;
     }
 

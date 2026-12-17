@@ -16,6 +16,7 @@ import com.huaweicloud.agentarts.sdk.core.config.InvokeConfig;
 import com.huaweicloud.agentarts.sdk.core.config.RuntimeConfig;
 import com.huaweicloud.sdk.agentarts.v1.AgentArtsClient;
 import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreRuntimeRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.CoreRunAgentRuntimeBasic;
 import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimesRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreRunInvokeConfig;
 import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreRuntimeRequest;
@@ -152,11 +153,15 @@ class DeployOperationControlPlaneTest {
                 + "  Region: " + REGION + "\n";
     }
 
-    private static String expectedUpToRuntimeStep() {
+    private static String expectedConfiguration() {
         return "Deploy Configuration:\n"
                 + "  Agent: " + NAME + "\n"
                 + "  Mode: cloud\n"
-                + "  Region: " + REGION + "\n"
+                + "  Region: " + REGION + "\n";
+    }
+
+    private static String expectedUpToRuntimeStep() {
+        return expectedConfiguration()
                 + "Step 1/1: Using configured image URL " + IMAGE + " (--skip-build)\n"
                 + "Step 5/5: Creating AgentArts runtime for '" + NAME + "'\n";
     }
@@ -167,6 +172,12 @@ class DeployOperationControlPlaneTest {
 
     private static CoreRunAgentRuntimeBasicEx item(String name, UUID id) {
         return new CoreRunAgentRuntimeBasicEx().withId(id).withName(name);
+    }
+
+    private static CoreRunAgentRuntimeBasicEx item(String name, UUID id, CoreRunAgentRuntimeBasic.ArchEnum arch) {
+        CoreRunAgentRuntimeBasicEx item = item(name, id);
+        item.setArch(arch);
+        return item;
     }
 
     /** The find-by-name lookup is routed through ControlPlaneClient.invoke(request, meta). */
@@ -533,7 +544,8 @@ class DeployOperationControlPlaneTest {
         }
 
         assertFalse(result);
-        assertEquals(expectedUpToRuntimeStep(), stdout());
+        // The lookup now precedes the image step, so nothing of the deploy steps has been printed.
+        assertEquals(expectedConfiguration(), stdout());
         assertEquals("Failed to create runtime: list failed\n", stderr());
         verify(m, never()).invoke(any(CreateCoreRuntimeRequest.class),
                 eq(CreateCoreRuntimeMeta.createCoreRuntime));
@@ -541,6 +553,42 @@ class DeployOperationControlPlaneTest {
                 eq(UpdateCoreRuntimeMeta.updateCoreRuntime));
         // Create/update no longer touch the generated client methods at all.
         verifyNoInteractions(api);
+    }
+
+    @Test
+    void existingRuntimeArchIsNormalizedAndOptional() {
+        assertNull(DeployOperation.existingRuntimeArch(null));
+        assertNull(DeployOperation.existingRuntimeArch(item(NAME, UUID.randomUUID())));
+        assertEquals("arm64", DeployOperation.existingRuntimeArch(
+                item(NAME, UUID.randomUUID(), CoreRunAgentRuntimeBasic.ArchEnum.ARM64)));
+        assertEquals("x86_64", DeployOperation.existingRuntimeArch(
+                item(NAME, UUID.randomUUID(), CoreRunAgentRuntimeBasic.ArchEnum.X86_64)));
+    }
+
+    @Test
+    void imageFollowsTheArchitectureOfAnExistingRuntime() {
+        // An update cannot change a runtime's architecture: the image is built for the runtime.
+        assertEquals("arm64", DeployOperation.alignArchWithRuntime("x86_64", "arm64"));
+        assertTrue(stdout().contains("Warning: the existing runtime uses architecture 'arm64' "
+                + "while this deploy targets 'x86_64'; building the image for linux/arm64"), stdout());
+
+        // No warning when both agree or when no runtime exists yet.
+        out.reset();
+        assertEquals("arm64", DeployOperation.alignArchWithRuntime("arm64", "arm64"));
+        assertEquals("x86_64", DeployOperation.alignArchWithRuntime("x86_64", null));
+        assertEquals("", stdout());
+    }
+
+    @Test
+    void explicitPlatformIsKeptOnlyWhenItMatchesTheExistingRuntime() {
+        out.reset();
+        // Matches the runtime architecture: kept. Conflicts: ignored with a warning. Unset: unset.
+        assertEquals("linux/arm64", DeployOperation.platformMatchingRuntime("linux/arm64", "arm64"));
+        assertEquals("", stdout());
+        assertNull(DeployOperation.platformMatchingRuntime("linux/amd64", "arm64"));
+        assertTrue(stdout().contains("Warning: --platform 'linux/amd64' is ignored; building the image "
+                + "for linux/arm64 to match the existing runtime."), stdout());
+        assertNull(DeployOperation.platformMatchingRuntime(null, "arm64"));
     }
 
     @Test

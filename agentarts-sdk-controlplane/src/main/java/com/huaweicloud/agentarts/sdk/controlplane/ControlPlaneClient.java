@@ -15,7 +15,6 @@ import com.huaweicloud.sdk.core.exception.SdkException;
 import com.huaweicloud.sdk.core.exception.ServiceResponseException;
 import com.huaweicloud.sdk.core.exception.SslHandShakeException;
 import com.huaweicloud.sdk.core.http.HttpConfig;
-import com.huaweicloud.sdk.core.http.HttpRequestDef;
 import com.huaweicloud.sdk.core.invoker.SyncInvoker;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -160,15 +159,6 @@ public class ControlPlaneClient {
     }
 
     /**
-     * Invokes a request through an explicit {@link HttpRequestDef} on the shared HcClient, applying
-     * the same retry policy and failure logging as {@link #invoke(String, SyncInvoker)}. The
-     * operation name is taken from {@code meta.getName()}.
-     */
-    public <R, S> S invoke(R request, HttpRequestDef<R, S> meta) {
-        return invoke(meta.getName(), new SyncInvoker<>(request, meta, hcClient));
-    }
-
-    /**
      * Logs a final management-plane failure. Timeout/connection/SSL failures are network-level and
      * often transient or configuration-related, so they are surfaced at WARN with the diagnosis;
      * the propagating final failure is always ERROR. Service-side errors carry the HTTP status and
@@ -238,11 +228,7 @@ public class ControlPlaneClient {
 
     /**
      * The HcClient shared with {@link #getSyncClient()} — same credentials, endpoint, timeouts and
-     * connection pool.
-     *
-     * <p>Exposed so SDK internals can invoke custom request definitions through
-     * {@link #invoke(Object, HttpRequestDef)} without building a second client. Ordinary callers
-     * should use the generated methods.</p>
+     * connection pool. Ordinary callers should use the generated methods.
      */
     public HcClient getHcClient() {
         return hcClient;

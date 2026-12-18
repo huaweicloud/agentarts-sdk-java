@@ -16,18 +16,12 @@ import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreRuntimeRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreRuntimeRequestBody;
 import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreRuntimeResponse;
 import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimesResponse;
-import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreRuntimeRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreRuntimeResponse;
 import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreSpaceResponse;
 import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreRuntimeResponse;
-import com.huaweicloud.sdk.core.http.Field;
-import com.huaweicloud.sdk.core.http.FieldExistence;
-import com.huaweicloud.sdk.core.http.HttpRequestDef;
-import com.huaweicloud.sdk.core.http.LocationType;
 import com.huaweicloud.sdk.core.utils.JsonUtils;
 import org.junit.jupiter.api.Test;
 
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -37,7 +31,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -51,33 +44,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <p>They also pin the opposite direction: the plain generated classes must NOT emit the missing
  * fields, which is what makes the supplements necessary in the first place.</p>
+ *
+ * <p>The generated responses the CLI reads as-is are characterised as well: no response supplement
+ * remains, so explicit wire nulls and undeclared keys are accepted to be dropped by the generated
+ * models.</p>
  */
 class SupplementSerializationTest {
-
-    @Test
-    void gatewayRawResponsePreservesUnknownKeysAndOrder() {
-        String json = "{\"gateway_id\":\"gw-1\",\"unknown\":\"keep\",\"name\":\"gw\"}";
-
-        CoreGatewayRawResponseEx response = JsonUtils.toObject(json, CoreGatewayRawResponseEx.class);
-
-        assertEquals(List.of("gateway_id", "unknown", "name"),
-                new ArrayList<>(response.getValues().keySet()));
-        assertEquals("keep", response.getValues().get("unknown"));
-    }
-
-    @Test
-    void gatewayTargetResponsePreservesUnknownConfigurationKeys() {
-        String json = "{\"target\":{\"target_id\":\"target-1\","
-                + "\"target_configuration\":{\"mcp_server\":{\"url\":\"u\"},\"custom\":\"keep\"}}}";
-
-        CoreGatewayTargetResponseEx response = JsonUtils.toObject(json, CoreGatewayTargetResponseEx.class);
-
-        assertNotNull(response.getTarget());
-        @SuppressWarnings("unchecked")
-        Map<String, Object> configuration =
-                (Map<String, Object>) response.getTarget().get("target_configuration");
-        assertEquals("keep", configuration.get("custom"));
-    }
 
     // ---------------------------------------------------------------- create invoke_config
 
@@ -137,13 +109,13 @@ class SupplementSerializationTest {
         assertFalse(JsonUtils.toJSON(new CoreRunInvokeConfigEx()).contains("url_match_type"));
     }
 
-    // -------------------------------------------- show runtime access endpoint (still a supplement)
+    // ------------------------------------------ generated responses the CLI reads as-is
 
     @Test
     void generatedShowResponseBindsTopLevelAccessEndpoint() {
         // Upstream declares the top-level field, and since 3.1.227 the whole generated response binds
-        // (workload_identity_urn is a String). The minimal response still exists only because the
-        // nested version_detail.invoke_config.access_endpoint is not declared upstream.
+        // (workload_identity_urn is a String). Runtime access-endpoint discovery reads this field
+        // through the generated showCoreRuntime invoker.
         String json = "{\"id\":\"12345678-1234-1234-1234-123456789012\",\"name\":\"demo-agent\","
                 + "\"access_endpoint\":\"demo-agent.agentarts.cn-southwest-2.myhuaweicloud.com\","
                 + "\"version_detail\":{\"version\":\"v1\",\"invoke_config\":{\"port\":8080,"
@@ -156,57 +128,18 @@ class SupplementSerializationTest {
     }
 
     @Test
-    void generatedInvokeConfigRespStillLacksAccessEndpoint() {
-        // Negative control: the service has been observed returning the endpoint at
+    void generatedShowResponseIgnoresTheNestedAccessEndpoint() {
+        // Accepted behaviour: the service has been observed returning the endpoint at
         // version_detail.invoke_config.access_endpoint, which the generated nested model does not
-        // declare, so a nested-only wire is lost by the generated response.
+        // declare. Only the top-level field is read, so a nested-only wire yields no endpoint.
         ShowCoreRuntimeResponse generated = JsonUtils.toObject(
                 "{\"id\":\"12345678-1234-1234-1234-123456789012\","
                         + "\"version_detail\":{\"invoke_config\":{\"access_endpoint\":\"nested.example.com\"}}}",
                 ShowCoreRuntimeResponse.class);
 
         assertNull(generated.getAccessEndpoint());
-        assertFalse(JsonUtils.toJSON(generated).contains("nested.example.com"),
-                "upstream gap closed? delete CoreRuntimeAccessEndpointMeta/CoreRuntimeAccessEndpointResponse");
+        assertFalse(JsonUtils.toJSON(generated).contains("nested.example.com"));
     }
-
-    @Test
-    void accessEndpointSupplementPrefersTopLevelAndFallsBackToNested() {
-        CoreRuntimeAccessEndpointResponse topLevel = JsonUtils.toObject(
-                "{\"access_endpoint\":\"top.example.com\",\"workload_identity_urn\":\"urn:not-a-uuid\","
-                        + "\"version_detail\":{\"invoke_config\":{\"access_endpoint\":\"nested.example.com\"}}}",
-                CoreRuntimeAccessEndpointResponse.class);
-        assertEquals("top.example.com", topLevel.accessEndpoint());
-
-        CoreRuntimeAccessEndpointResponse nested = JsonUtils.toObject(
-                "{\"workload_identity_urn\":\"urn:not-a-uuid\","
-                        + "\"version_detail\":{\"invoke_config\":{\"access_endpoint\":\"nested.example.com\"}}}",
-                CoreRuntimeAccessEndpointResponse.class);
-        assertEquals("nested.example.com", nested.accessEndpoint());
-
-        assertNull(JsonUtils.toObject("{}", CoreRuntimeAccessEndpointResponse.class).accessEndpoint());
-        assertNull(JsonUtils.toObject("{\"version_detail\":{\"invoke_config\":{}}}",
-                CoreRuntimeAccessEndpointResponse.class).accessEndpoint());
-    }
-
-    @Test
-    void supplementRequestDefMirrorsGeneratedShowCoreRuntime() {
-        HttpRequestDef<ShowCoreRuntimeRequest, ShowCoreRuntimeResponse> generated =
-                AgentArtsMeta.showCoreRuntime;
-        HttpRequestDef<ShowCoreRuntimeRequest, CoreRuntimeAccessEndpointResponse> supplement =
-                CoreRuntimeAccessEndpointMeta.showCoreRuntimeAccessEndpoint;
-
-        assertEquals(generated.getMethod(), supplement.getMethod());
-        assertEquals("/v1/core/runtimes/{runtime_id}", supplement.getUri());
-        assertEquals(generated.getName(), supplement.getName());
-        assertEquals(generated.getContentType(), supplement.getContentType());
-        assertEquals(generated.getRequestType(), supplement.getRequestType());
-        assertEquals(generated.getRequestFields().size(), supplement.getRequestFields().size());
-        assertEquals(LocationType.Path, supplement.getRequestField("runtime_id").getLocation());
-        assertEquals(FieldExistence.NON_NULL_NON_EMPTY,
-                supplement.getRequestField("runtime_id").getExistence());
-    }
-
 
     // ---------------------------------------------------------------- identity placeholders (Problem A)
 
@@ -472,38 +405,9 @@ class SupplementSerializationTest {
         assertEquals(Integer.valueOf(8080), created.getVersionDetail().getInvokeConfig().getPort());
     }
 
-    // ---------------------------------------------------------------- request definition parity
-    /**
-     * Field-by-field parity against the real generated definition: same count, same order, and for
-     * every field the same name, {@code LocationType}, {@code FieldExistence}, field type and inner
-     * container type. Only the response type is allowed to differ.
-     */
-    private static <R> void assertRequestDefMirrors(HttpRequestDef<R, ?> generated, HttpRequestDef<R, ?> supplement) {
-        assertEquals(generated.getMethod(), supplement.getMethod());
-        assertEquals(generated.getUri(), supplement.getUri());
-        assertEquals(generated.getName(), supplement.getName());
-        assertEquals(generated.getContentType(), supplement.getContentType());
-        assertEquals(generated.getRequestType(), supplement.getRequestType());
-
-        List<Field<R, ?>> expectedFields = generated.getRequestFields();
-        List<Field<R, ?>> actualFields = supplement.getRequestFields();
-        assertEquals(expectedFields.size(), actualFields.size());
-        for (int i = 0; i < expectedFields.size(); i++) {
-            Field<R, ?> expected = expectedFields.get(i);
-            Field<R, ?> actual = actualFields.get(i);
-            assertEquals(expected.getName(), actual.getName(), "field order at index " + i);
-            assertEquals(expected.getLocation(), actual.getLocation(), expected.getName());
-            assertEquals(expected.getExistence(), actual.getExistence(), expected.getName());
-            assertEquals(expected.getFieldType(), actual.getFieldType(), expected.getName());
-            assertEquals(expected.getInnerContainerType(), actual.getInnerContainerType(), expected.getName());
-            // Reachable by name too, not just by position.
-            assertEquals(expected.getName(), supplement.getRequestField(expected.getName()).getName());
-        }
-    }
-
-    // ---------------------------------------------------------------- space body supplement
+    // ---------------------------------------------------------------- space responses the CLI reads as-is
     // Representative flat ShowCoreSpace wire (live service): explicit nulls inside the strategy
-    // steps and free-form public_access/api_key maps that the CLI renders verbatim.
+    // steps and free-form public_access/api_key maps.
     private static final String SPACE_WIRE =
             "{\"id\":\"ff368977-4344-4b66-9017-738843f5dbdd\",\"name\":\"memory-13lfi9ee\",\"description\":null,"
                     + "\"message_ttl_hours\":2160,\"memory_extract_enabled\":true,\"memory_extract_idle_seconds\":10,"
@@ -518,75 +422,31 @@ class SupplementSerializationTest {
                     + "\"status\":\"running\",\"created_at\":\"2026-10-27T16:07:43.304527+08:00\","
                     + "\"updated_at\":\"2026-10-27T18:06:55.024645+08:00\"}";
 
+    /**
+     * Accepted behaviour: 3.1.227 declares the flat space fields on the generated response itself (no
+     * {@code body} wrapper), and the CLI reads that response through the generated invokers. The
+     * bound sub-objects are typed models, so explicit wire nulls and undeclared keys are not
+     * preserved; nothing compensates for that.
+     */
     @Test
-    void spaceSupplementKeepsFlatPayloadAndNestedNulls() {
-        CoreSpaceEx space = JsonUtils.toObject(SPACE_WIRE, CoreSpaceEx.class);
-
-        assertEquals("ff368977-4344-4b66-9017-738843f5dbdd", space.getId());
-        assertEquals(2160, space.getMessageTtlHours());
-        assertEquals("running", space.getStatus());
-        assertTrue(space.isMemoryExtractEnabled());
-        // Explicit nulls inside the strategy steps survive (the generated typed steps drop them).
-        String json = JsonUtils.toJSON(space);
-        assertTrue(json.contains("\"isolation_level\":null"), json);
-        assertTrue(json.contains("\"step_type\":null"), json);
-        assertTrue(json.contains("\"domain_name\":\"memory.cn-southwest-2.huaweicloud-agentarts.com\""), json);
-        assertTrue(json.contains("\"masked_key\":\"sk-***8a01\""), json);
-    }
-
-    @Test
-    void generatedCoreSpaceDropsNestedNulls() {
-        // Negative control: the generated typed steps omit the explicit wire nulls.
-        com.huaweicloud.sdk.agentarts.v1.model.CoreSpace generated =
-                JsonUtils.toObject(SPACE_WIRE, com.huaweicloud.sdk.agentarts.v1.model.CoreSpace.class);
-        String json = JsonUtils.toJSON(generated);
-
-        assertFalse(json.contains("\"isolation_level\":null"),
-                "upstream gap closed? revisit CoreSpaceEx");
-        assertFalse(json.contains("\"step_type\":null"), json);
-    }
-
-    @Test
-    void generatedSpaceResponseBindsTheFlatWireButDropsNestedNulls() {
-        // 3.1.227 declares the flat space fields on the generated response itself (no body wrapper),
-        // but the definition still declares no "body" response field and the bound sub-objects are
-        // typed models that drop the explicit wire nulls. This is the gap CoreSpaceBodyMeta /
-        // CoreSpaceResponseEx / CoreSpaceEx still fill.
+    void generatedSpaceResponseBindsTheFlatWireFollowingTheGeneratedModel() {
         assertFalse(AgentArtsMeta.showCoreSpace.hasResponseField("body"));
 
         ShowCoreSpaceResponse generated = JsonUtils.toObject(SPACE_WIRE, ShowCoreSpaceResponse.class);
 
         assertEquals(UUID.fromString("ff368977-4344-4b66-9017-738843f5dbdd"), generated.getId());
         assertEquals(Integer.valueOf(2160), generated.getMessageTtlHours());
+        assertEquals(ShowCoreSpaceResponse.StatusEnum.RUNNING, generated.getStatus());
+        assertEquals("memory.cn-southwest-2.huaweicloud-agentarts.com",
+                generated.getPublicAccess().getDomainName());
+        assertEquals("sk-***8a01", generated.getApiKey().getMaskedKey());
+        assertEquals("2026-10-27T16:07:43.304527+08:00", generated.getCreatedAt().toString());
+
         String json = JsonUtils.toJSON(generated);
-        assertFalse(json.contains("\"isolation_level\":null"),
-                "upstream gap closed? revisit CoreSpaceBodyMeta / CoreSpaceResponseEx / CoreSpaceEx");
+        assertFalse(json.contains("\"isolation_level\":null"), json);
         assertFalse(json.contains("\"step_type\":null"), json);
-    }
-
-    @Test
-    void spaceBodyMetaMirrorsGeneratedRequestsAndDeclaresBodyResponseField() {
-        assertRequestDefMirrors(AgentArtsMeta.showCoreSpace, CoreSpaceBodyMeta.showCoreSpace);
-        assertRequestDefMirrors(AgentArtsMeta.createCoreSpace, CoreSpaceBodyMeta.createCoreSpace);
-        assertRequestDefMirrors(AgentArtsMeta.updateCoreSpace, CoreSpaceBodyMeta.updateCoreSpace);
-
-        for (HttpRequestDef<?, CoreSpaceResponseEx> def : new HttpRequestDef[] {
-                CoreSpaceBodyMeta.showCoreSpace, CoreSpaceBodyMeta.createCoreSpace, CoreSpaceBodyMeta.updateCoreSpace}) {
-            assertEquals(CoreSpaceResponseEx.class, def.getResponseType());
-            assertTrue(def.hasResponseField("body"), "the missing upstream declaration");
-            assertEquals(LocationType.Body, def.getResponseField("body").getLocation());
-            assertEquals(CoreSpaceEx.class, def.getResponseField("body").getFieldType());
-        }
-    }
-
-    @Test
-    void spaceBodyResponseFieldWritesThePayload() {
-        CoreSpaceEx payload = JsonUtils.toObject(SPACE_WIRE, CoreSpaceEx.class);
-        CoreSpaceResponseEx response = new CoreSpaceResponseEx();
-        Field<CoreSpaceResponseEx, ?> body = CoreSpaceBodyMeta.showCoreSpace.getResponseField("body");
-
-        body.writeValueSafe(response, payload, CoreSpaceEx.class);
-        assertSame(payload, response.getBody());
+        assertFalse(json.contains("\"description\":null"), json);
+        assertFalse(json.contains("\"private_access\""), json);
     }
 
     // ------------------------------------------------- space list (upstream fixed in 3.1.226)

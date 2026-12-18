@@ -1,8 +1,6 @@
 package com.huaweicloud.agentarts.toolkit.operations;
 
 import com.huaweicloud.agentarts.sdk.controlplane.ControlPlaneClient;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreRuntimeAccessEndpointMeta;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreRuntimeAccessEndpointResponse;
 import com.huaweicloud.agentarts.sdk.core.Constants;
 import com.huaweicloud.agentarts.sdk.core.SignMode;
 import com.huaweicloud.agentarts.sdk.core.config.AgentArtsConfig;
@@ -13,6 +11,7 @@ import com.huaweicloud.sdk.agentarts.v1.model.CoreRunAgentRuntimeBasic;
 import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimesRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimesResponse;
 import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreRuntimeRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreRuntimeResponse;
 
 import java.io.File;
 import java.util.Map;
@@ -102,18 +101,14 @@ public final class RuntimeResolver {
      * Discover the runtime's data-plane {@code access_endpoint} through the raw control plane.
      *
      * <p>Lookup order and null/blank behaviour are unchanged from the previous implementation:
-     * agentId → agentName → configKey, then read
-     * {@code version_detail.invoke_config.access_endpoint}.</p>
+     * agentId → agentName → configKey, then read the runtime's {@code access_endpoint}.</p>
      *
-     * <p>The generated {@code ShowCoreRuntimeResponse} declares the top-level {@code access_endpoint}
-     * (and, since upstream 3.1.227, types {@code workload_identity_urn} as a string), but it still
-     * does not declare the nested {@code version_detail.invoke_config.access_endpoint} the service
-     * has been observed returning. The read therefore keeps the temporary
-     * {@link CoreRuntimeAccessEndpointResponse} supplement (top-level field preferred, nested wire
-     * field as fallback) bound to its own {@code HttpRequestDef}. It still runs on
-     * {@link ControlPlaneClient}'s shared HcClient. Delete the supplement and call
-     * {@code showCoreRuntime} once upstream declares the nested field (or once a live check confirms
-     * the service always returns the top-level one).</p>
+     * <p>The read goes through the generated {@code showCoreRuntime} invoker, routed via
+     * {@code ControlPlaneClient.invoke(String, SyncInvoker)} (retry policy and failure logging
+     * apply), and returns only the top-level {@code access_endpoint} that the generated
+     * {@link ShowCoreRuntimeResponse} declares. The nested
+     * {@code version_detail.invoke_config.access_endpoint} location the service has been observed
+     * returning is not read: the generated {@code CoreRunInvokeConfigResp} does not declare it.</p>
      */
     private static String discoverAccessEndpoint(String agentName, String configKey,
                                                   String agentId, String region,
@@ -139,10 +134,10 @@ public final class RuntimeResolver {
             return null;
         }
 
-        CoreRuntimeAccessEndpointResponse response = control.invoke(
-                new ShowCoreRuntimeRequest().withRuntimeId(runtimeId),
-                CoreRuntimeAccessEndpointMeta.showCoreRuntimeAccessEndpoint);
-        return response != null ? response.accessEndpoint() : null;
+        ShowCoreRuntimeResponse response = control.invoke("ShowCoreRuntime",
+                control.getSyncClient().showCoreRuntimeInvoker(
+                        new ShowCoreRuntimeRequest().withRuntimeId(runtimeId)));
+        return response != null ? response.getAccessEndpoint() : null;
     }
 
     /**

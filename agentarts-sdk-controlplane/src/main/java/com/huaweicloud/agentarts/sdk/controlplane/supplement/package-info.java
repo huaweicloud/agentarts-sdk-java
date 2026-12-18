@@ -10,53 +10,57 @@
  *
  * <p><b>Why this package exists.</b> The CLI management-plane migration must reuse the upstream
  * generated SDK (huaweicloud-sdk-agentarts 3.1.227) through
- * {@link com.huaweicloud.agentarts.sdk.controlplane.ControlPlaneClient}. A handful of request and
- * response fields the CLI already sends/reads are still missing from the generated models. Upstream
- * has <em>not</em> fixed those gaps yet, and this change has to go to test (转测) now. So the missing
- * fields are supplied here temporarily instead of forking the generated client or falling back to
- * the hand-written {@code RuntimeClient}.</p>
+ * {@link com.huaweicloud.agentarts.sdk.controlplane.ControlPlaneClient}. A handful of request
+ * fields the CLI already sends are still missing from the generated models, and the generated
+ * models serialize some placeholder blocks exactly in the form the service rejects. Upstream has
+ * <em>not</em> fixed those gaps yet, and this change has to go to test (转测) now. So the gaps are
+ * supplied here temporarily instead of forking the generated client or falling back to the
+ * hand-written {@code RuntimeClient}.</p>
  *
- * <p><b>Everything here still goes through {@code ControlPlaneClient}.</b> Request supplements are
- * subclasses of the generated models, so the stock generated client methods accept them unchanged
- * (their parameters are the parent type) and they share the single upstream connection pool; where
- * the wire format itself must differ (placeholder blocks the service rejects), the subclass carries
- * a {@code @JsonSerialize} serializer that the upstream mapper honours on the runtime type.
- * Response supplements are bound to custom {@code HttpRequestDef}s and invoked with the very same
- * {@code HcClient} that {@code ControlPlaneClient} exposes. (Up to 3.1.226 the runtime
- * list/create/update/show responses also needed standalone mirrors because upstream declared
- * {@code workload_identity_urn} as {@code UUID} while the service returns a URN string; upstream
- * 3.1.227 types it as a {@code String}, so those operations now call the generated
- * {@code AgentArtsClient} invokers and read the generated responses directly.)</p>
+ * <p><b>Everything here still goes through {@code ControlPlaneClient}.</b> Every remaining
+ * supplement is a subclass of a generated <em>request</em> model, so the stock generated client
+ * methods accept them unchanged (their parameters are the parent type) and they share the single
+ * upstream connection pool. Where a field is missing the subclass carries an extra
+ * {@code @JsonProperty}; where the wire format itself must differ (placeholder blocks the service
+ * rejects, arbitrary configuration maps) the subclass carries a {@code @JsonSerialize} serializer.
+ * The upstream mapper has no {@code USE_STATIC_TYPING}, so it honours both on the runtime type.
+ * There are no response supplements: every operation reads and prints the generated response as it
+ * comes (up to 3.1.226 the runtime list/create/update/show responses needed standalone mirrors
+ * because upstream declared {@code workload_identity_urn} as {@code UUID}; 3.1.227 types it as a
+ * {@code String}, and since 3.1.227 the space show/create/update responses carry the flat space
+ * fields themselves, so those mirrors and the raw/catch-all gateway, gateway-target and runtime
+ * endpoint responses were removed in favour of the generated models).</p>
  *
  * <p><b>Delete this package once upstream catches up.</b> As soon as the generated models carry the
  * fields, remove the supplement classes and use the generated classes directly; no CLI behaviour
- * should change. Each class lists the exact field it fills.</p>
+ * should change. Each class lists the exact gap it fills.</p>
+ *
+ * <p><b>Supplements that remain</b> (all request-side):</p>
+ * <ul>
+ *   <li>{@link com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreRunInvokeConfigEx} — adds
+ *       {@code invoke_config.url_match_type} to the create-runtime request.</li>
+ *   <li>{@link com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreRunIdentityCreateReqBodyEx}
+ *       — drops the unconfigured {@code custom_jwt} / {@code key_auth} placeholder blocks from
+ *       {@code identity_configuration}.</li>
+ *   <li>{@link com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreRunOutboundNetworkEx} —
+ *       drops an unconfigured {@code vpc_config} from {@code network_config}.</li>
+ *   <li>{@link com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreGatewayTargetConfigurationEx}
+ *       and
+ *       {@link com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreGatewayCredentialProviderConfigurationEx}
+ *       — carry the arbitrary target/credential configuration maps the CLI posts verbatim, because
+ *       the generated configuration models are typed trees that drop unknown user keys.</li>
+ * </ul>
  *
  * <p><b>Gateway / memory CLI groups.</b> The {@code gateway} and {@code memory} subcommands call the
- * generated {@code AgentArtsClient} methods directly (wrapped by
- * {@code ControlPlaneClient.invoke(String, SyncInvoker)}) wherever the generated response preserves
- * the fields the CLI renders — verified live for {@code ListCoreGateways}, {@code DeleteCoreGateway},
- * {@code CreateCoreGatewayTarget}, {@code ShowCoreGatewayTarget}, {@code UpdateCoreGatewayTarget},
- * {@code DeleteCoreGatewayTarget}, {@code CreateCoreSpaceApiKey} and {@code DeleteCoreSpace}. Gateway
- * target responses preserve the API contract fields, but unknown keys inside a user-supplied
- * {@code target_configuration} are not reproduced in the response (mirroring the typed request tree).
- * The remaining operations have measured functional gaps and use minimal typed supplements instead of the
- * deleted raw-JSON catch-all: gateway show/create/update call the generated invokers directly
- * (key order / empty-string vpc ids are presentation-only and not required to match byte-for-byte);
- * {@code ListCoreGatewayTargets} also uses the generated invoker directly (the undocumented item
- * {@code description} is not in the API contract); the space
- * show/create/update definitions declare no {@code body} response field and, since 3.1.227, bind the
- * flat wire only into typed sub-models that drop the explicit wire nulls the CLI renders, so the
- * payload is not carried losslessly
- * ({@link com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreSpaceBodyMeta} +
- * {@link com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreSpaceResponseEx} +
- * {@link com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreSpaceEx}); {@code ListCoreSpaces}
- * uses the generated invoker directly since 3.1.226 declares {@code message_ttl_hours} on
- * {@code CoreSpaceSummary}. Arbitrary
- * target/credential configuration maps the CLI posts verbatim ride on
- * {@link com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreGatewayTargetConfigurationEx} /
- * {@link com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreGatewayCredentialProviderConfigurationEx}
- * because the generated configuration models are typed trees that drop unknown user keys. Memory
+ * generated {@code AgentArtsClient} invokers directly (wrapped by
+ * {@code ControlPlaneClient.invoke(String, SyncInvoker)}) for every operation, and runtime
+ * access-endpoint discovery reads the top-level {@code access_endpoint} of the generated
+ * {@code ShowCoreRuntimeResponse} the same way. The JSON these commands print therefore follows
+ * the generated models: keys the model does not declare are dropped (unknown gateway keys, unknown
+ * keys inside a user-supplied {@code target_configuration}), explicit wire nulls are omitted and
+ * key order is the model's declaration order. The space show/create/update responses are converted
+ * into the legacy {@code SpaceInfo} rendering DTO, so those differences only concern the typed
+ * sub-objects. These differences are accepted and not compensated. Memory
  * data-plane operations (API-Key auth) are untouched.</p>
  *
  * <p>Out of scope by request: browser APIs and {@code root_ca_certificates}.</p>

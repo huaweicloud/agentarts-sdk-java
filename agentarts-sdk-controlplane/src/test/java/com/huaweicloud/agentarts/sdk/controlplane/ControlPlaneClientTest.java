@@ -215,6 +215,15 @@ class ControlPlaneClientTest {
         return hc;
     }
 
+    /**
+     * The call shape every CLI management-plane operation uses: the generated invoker handed to
+     * {@code invoke(String, SyncInvoker)}. The operation under test is {@code ShowCoreSpace}, which
+     * the memory commands read through the generated response.
+     */
+    private static ShowCoreSpaceResponse showCoreSpace(ControlPlaneClient cp) {
+        return cp.invoke("ShowCoreSpace", cp.getSyncClient().showCoreSpaceInvoker(new ShowCoreSpaceRequest()));
+    }
+
     @Test
     void invokeAppliesConfiguredRetryOnConnectionFailure() throws Exception {
         ControlPlaneClient cp = new ControlPlaneClient(REGION, false, testProvider(), 30, 2);
@@ -225,8 +234,7 @@ class ControlPlaneClientTest {
                 .thenThrow(new ConnectionException("connection refused"))
                 .thenReturn(response);
 
-        ShowCoreSpaceResponse result = cp.invoke(
-                new ShowCoreSpaceRequest(), AgentArtsMeta.showCoreSpace);
+        ShowCoreSpaceResponse result = showCoreSpace(cp);
 
         assertSame(response, result);
         verify(hc, times(2)).syncInvokeHttp(any(ShowCoreSpaceRequest.class),
@@ -243,8 +251,7 @@ class ControlPlaneClientTest {
                 .thenThrow(new CallTimeoutException("read timed out"))
                 .thenReturn(response);
 
-        ShowCoreSpaceResponse result = cp.invoke(
-                new ShowCoreSpaceRequest(), AgentArtsMeta.showCoreSpace);
+        ShowCoreSpaceResponse result = showCoreSpace(cp);
 
         assertSame(response, result);
         verify(hc, times(2)).syncInvokeHttp(any(ShowCoreSpaceRequest.class),
@@ -267,8 +274,7 @@ class ControlPlaneClientTest {
                 any(SdkExchange.class), any()))
                 .thenThrow(new SslHandShakeException("handshake failed"));
 
-        assertThrows(SslHandShakeException.class, () -> cp.invoke(
-                new ShowCoreSpaceRequest(), AgentArtsMeta.showCoreSpace));
+        assertThrows(SslHandShakeException.class, () -> showCoreSpace(cp));
 
         verify(hc, times(1)).syncInvokeHttp(any(ShowCoreSpaceRequest.class),
                 eq(AgentArtsMeta.showCoreSpace), any(SdkExchange.class), any());
@@ -282,8 +288,7 @@ class ControlPlaneClientTest {
                 any(SdkExchange.class), any()))
                 .thenThrow(new ConnectionException("connection refused"));
 
-        assertThrows(ConnectionException.class, () -> cp.invoke(
-                new ShowCoreSpaceRequest(), AgentArtsMeta.showCoreSpace));
+        assertThrows(ConnectionException.class, () -> showCoreSpace(cp));
 
         verify(hc, times(1)).syncInvokeHttp(any(ShowCoreSpaceRequest.class),
                 eq(AgentArtsMeta.showCoreSpace), any(SdkExchange.class), any());
@@ -320,8 +325,7 @@ class ControlPlaneClientTest {
         ByteArrayOutputStream captured = new ByteArrayOutputStream();
         System.setErr(new PrintStream(captured, true, StandardCharsets.UTF_8));
         try {
-            assertThrows(SdkException.class, () -> cp.invoke(
-                    new ShowCoreSpaceRequest(), AgentArtsMeta.showCoreSpace));
+            assertThrows(SdkException.class, () -> showCoreSpace(cp));
         } finally {
             System.setErr(originalErr);
         }

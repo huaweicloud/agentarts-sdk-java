@@ -1,9 +1,6 @@
 package com.huaweicloud.agentarts.toolkit.commands;
 
 import com.huaweicloud.agentarts.sdk.controlplane.ControlPlaneClient;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreSpaceBodyMeta;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreSpaceEx;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreSpaceResponseEx;
 import com.huaweicloud.agentarts.sdk.memory.model.SpaceInfo;
 import com.huaweicloud.agentarts.sdk.memory.model.SpaceListResponse;
 import com.huaweicloud.sdk.agentarts.v1.model.CoreSpacePrivateNetworkRequestBody;
@@ -13,12 +10,16 @@ import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreSpaceApiKeyResponse;
 import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreSpaceRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreSpaceRequestBody;
 import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreSpaceNetworkRequestBody;
+import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreSpaceResponse;
 import com.huaweicloud.sdk.agentarts.v1.model.DeleteCoreSpaceRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.ListCoreSpacesRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.ListCoreSpacesResponse;
 import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreSpaceRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreSpaceResponse;
 import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreSpaceRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreSpaceRequestBody;
+import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreSpaceResponse;
+import com.huaweicloud.sdk.core.SdkResponse;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Option;
 import picocli.CommandLine.Parameters;
@@ -34,15 +35,13 @@ import java.util.UUID;
  * <p>CLI command: manage memory spaces. Each subcommand routes its management-plane call through
  * {@link ControlPlaneClient} (control-plane AK/SK read from the environment via {@code Constants}) on
  * the shared upstream HcClient, and prints the result as JSON to stdout when {@code --output json} is
- * set. API-key creation and deletion call the generated {@code AgentArtsClient} invokers directly via
- * {@code ControlPlaneClient.invoke(String, SyncInvoker)}. Space show/create/update bind the
- * minimal typed supplements ({@link CoreSpaceResponseEx}/{@link CoreSpaceEx}): the generated space
- * definitions declare no {@code body} response field and the generated responses bind the flat wire
- * only into typed sub-models that drop the explicit wire nulls the CLI renders. The lossless
- * payload is read via {@code getBody()} and converted into the same
- * {@code SpaceInfo}/{@code SpaceListResponse} DTOs the legacy {@code MemoryClient} rendered, so stdout
- * is unchanged. Space list calls the generated {@code listCoreSpacesInvoker} directly since 3.1.226
- * declares {@code message_ttl_hours} on {@code CoreSpaceSummary}. Data-plane operations
+ * set. Every operation calls the generated {@code AgentArtsClient} invokers directly via
+ * {@code ControlPlaneClient.invoke(String, SyncInvoker)}. The generated space show/create/update
+ * responses carry the flat space fields themselves (upstream 3.1.227 dropped the {@code body}
+ * wrapper), so they are converted into the same {@code SpaceInfo}/{@code SpaceListResponse} DTOs the
+ * legacy {@code MemoryClient} rendered; explicit wire nulls and undeclared keys inside the typed
+ * sub-models are not preserved. Space list uses the generated {@code listCoreSpacesInvoker} since
+ * 3.1.226 declares {@code message_ttl_hours} on {@code CoreSpaceSummary}. Data-plane operations
  * (session/message/memory search and retrieval, API-Key auth) are
  * not part of this group and remain untouched.</p>
  */
@@ -135,12 +134,12 @@ public class MemoryCommand implements Runnable {
     }
 
     /**
-     * Convert the supplemented space payload into the legacy rendering DTO. {@link CoreSpaceEx}
-     * mirrors {@code SpaceInfo}'s field set, types and primitive defaults, so this conversion
-     * reproduces the legacy {@code MAPPER.treeToValue(body, SpaceInfo.class)} byte-for-byte.
+     * Convert a generated space response (show/create/update) into the legacy rendering DTO.
+     * Generated models carry {@code OffsetDateTime}, so the conversion goes through the
+     * java.time-aware upstream mapper (see {@link CliSupport#convertUpstream}).
      */
-    private static SpaceInfo toSpaceInfo(CoreSpaceEx body) {
-        return body == null ? null : CliSupport.MAPPER.convertValue(body, SpaceInfo.class);
+    private static SpaceInfo toSpaceInfo(SdkResponse response) {
+        return CliSupport.convertUpstream(response, SpaceInfo.class);
     }
 
     /**
@@ -208,9 +207,10 @@ public class MemoryCommand implements Runnable {
                         .withMemoryExtractMaxMessages(extractMessages)
                         .withMemoryStrategiesBuiltin(toStrategies(parsedStrategies,
                                 CreateCoreSpaceRequestBody.MemoryStrategiesBuiltinEnum::fromValue));
-                CoreSpaceResponseEx response = control.invoke(
-                        new CreateCoreSpaceRequest().withBody(body), CoreSpaceBodyMeta.createCoreSpace);
-                SpaceInfo space = toSpaceInfo(response.getBody());
+                CreateCoreSpaceResponse response = control.invoke("CreateCoreSpace",
+                        control.getSyncClient().createCoreSpaceInvoker(
+                                new CreateCoreSpaceRequest().withBody(body)));
+                SpaceInfo space = toSpaceInfo(response);
                 // Inject the api_key into the response (server doesn't return it), as the legacy client did.
                 if (space != null && apiKeyValue != null) {
                     space.setApiKey(apiKeyValue);
@@ -242,10 +242,10 @@ public class MemoryCommand implements Runnable {
         @Override public void run() {
             try {
                 ControlPlaneClient control = new ControlPlaneClient(region, skipSsl);
-                CoreSpaceResponseEx response = control.invoke(
-                        new ShowCoreSpaceRequest().withSpaceId(UUID.fromString(spaceId)),
-                        CoreSpaceBodyMeta.showCoreSpace);
-                SpaceInfo space = toSpaceInfo(response.getBody());
+                ShowCoreSpaceResponse response = control.invoke("ShowCoreSpace",
+                        control.getSyncClient().showCoreSpaceInvoker(
+                                new ShowCoreSpaceRequest().withSpaceId(UUID.fromString(spaceId))));
+                SpaceInfo space = toSpaceInfo(response);
                 if (isJson(output)) {
                     CliSupport.printJson(space);
                 } else {
@@ -327,10 +327,10 @@ public class MemoryCommand implements Runnable {
                         .withTags(toTags(parsedTags))
                         .withMemoryStrategiesBuiltin(toStrategies(parsedStrategies,
                                 UpdateCoreSpaceRequestBody.MemoryStrategiesBuiltinEnum::fromValue));
-                CoreSpaceResponseEx response = control.invoke(
-                        new UpdateCoreSpaceRequest().withSpaceId(UUID.fromString(spaceId)).withBody(body),
-                        CoreSpaceBodyMeta.updateCoreSpace);
-                SpaceInfo space = toSpaceInfo(response.getBody());
+                UpdateCoreSpaceResponse response = control.invoke("UpdateCoreSpace",
+                        control.getSyncClient().updateCoreSpaceInvoker(
+                                new UpdateCoreSpaceRequest().withSpaceId(UUID.fromString(spaceId)).withBody(body)));
+                SpaceInfo space = toSpaceInfo(response);
                 if (isJson(output)) {
                     Map<String, Object> wrapper = new LinkedHashMap<>();
                     wrapper.put("space_id", spaceId);
@@ -381,10 +381,10 @@ public class MemoryCommand implements Runnable {
         @Override public void run() {
             try {
                 ControlPlaneClient control = new ControlPlaneClient(region, skipSsl);
-                CoreSpaceResponseEx response = control.invoke(
-                        new ShowCoreSpaceRequest().withSpaceId(UUID.fromString(spaceId)),
-                        CoreSpaceBodyMeta.showCoreSpace);
-                SpaceInfo space = toSpaceInfo(response.getBody());
+                ShowCoreSpaceResponse response = control.invoke("ShowCoreSpace",
+                        control.getSyncClient().showCoreSpaceInvoker(
+                                new ShowCoreSpaceRequest().withSpaceId(UUID.fromString(spaceId))));
+                SpaceInfo space = toSpaceInfo(response);
                 if (isJson(output)) {
                     Map<String, Object> out = new LinkedHashMap<>();
                     out.put("space_id", spaceId);

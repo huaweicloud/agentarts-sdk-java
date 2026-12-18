@@ -1,16 +1,21 @@
 package com.huaweicloud.agentarts.toolkit.operations;
 
+import com.huaweicloud.agentarts.sdk.controlplane.ControlPlaneClient;
 import com.huaweicloud.agentarts.sdk.core.Constants;
 import com.huaweicloud.agentarts.sdk.core.SignMode;
 import com.huaweicloud.agentarts.sdk.core.config.AgentArtsConfig;
 import com.huaweicloud.agentarts.sdk.core.config.AgentArtsConfigList;
 import com.huaweicloud.agentarts.sdk.core.util.JsonUtils;
 import com.huaweicloud.agentarts.sdk.service.runtime.RuntimeClient;
-import com.huaweicloud.agentarts.sdk.service.runtime.model.AgentInfo;
-import com.huaweicloud.agentarts.sdk.service.runtime.model.VersionDetail;
+import com.huaweicloud.sdk.agentarts.v1.model.CoreRunAgentRuntimeBasic;
+import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimesRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimesResponse;
+import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreRuntimeRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreRuntimeResponse;
 
 import java.io.File;
 import java.util.Map;
+import java.util.UUID;
 
 /** Resolves a production-ready runtime data-plane client from CLI configuration. */
 public final class RuntimeResolver {
@@ -92,25 +97,71 @@ public final class RuntimeResolver {
         return value != null ? String.valueOf(value) : null;
     }
 
+    /**
+     * Discover the runtime's data-plane {@code access_endpoint} through the raw control plane.
+     *
+     * <p>Lookup order and null/blank behaviour are unchanged from the previous implementation:
+     * agentId → agentName → configKey, then read the runtime's {@code access_endpoint}.</p>
+     *
+     * <p>The read goes through the generated {@code showCoreRuntime} invoker, routed via
+     * {@code ControlPlaneClient.invoke(String, SyncInvoker)} (retry policy and failure logging
+     * apply), and returns only the top-level {@code access_endpoint} that the generated
+     * {@link ShowCoreRuntimeResponse} declares. The nested
+     * {@code version_detail.invoke_config.access_endpoint} location the service has been observed
+     * returning is not read: the generated {@code CoreRunInvokeConfigResp} does not declare it.</p>
+     */
     private static String discoverAccessEndpoint(String agentName, String configKey,
                                                   String agentId, String region,
                                                   boolean verifySsl) {
-        try (RuntimeClient control = new RuntimeClient(region, verifySsl)) {
-            AgentInfo info = null;
-            if (JsonUtils.isNotBlank(agentId)) {
-                info = control.findAgentById(agentId);
+        ControlPlaneClient control = new ControlPlaneClient(region, !verifySsl);
+
+        UUID runtimeId = null;
+        if (JsonUtils.isNotBlank(agentId)) {
+            try {
+                runtimeId = UUID.fromString(agentId);
+            } catch (IllegalArgumentException e) {
+                throw new IllegalStateException(
+                        "agent_id '" + agentId + "' is not a valid UUID", e);
             }
-            if (info == null && JsonUtils.isNotBlank(agentName)) {
-                info = control.findAgentByName(agentName);
-            }
-            if (info == null && JsonUtils.isNotBlank(configKey)) {
-                info = control.findAgentByName(configKey);
-            }
-            if (info == null) return null;
-            VersionDetail detail = info.getVersionDetail();
-            if (detail == null || detail.getInvokeConfig() == null) return null;
-            Object endpoint = detail.getInvokeConfig().get("access_endpoint");
-            return endpoint != null ? String.valueOf(endpoint) : null;
         }
+        if (runtimeId == null && JsonUtils.isNotBlank(agentName)) {
+            runtimeId = findIdByName(control, agentName);
+        }
+        if (runtimeId == null && JsonUtils.isNotBlank(configKey)) {
+            runtimeId = findIdByName(control, configKey);
+        }
+        if (runtimeId == null) {
+            return null;
+        }
+
+        ShowCoreRuntimeResponse response = control.invoke("ShowCoreRuntime",
+                control.getSyncClient().showCoreRuntimeInvoker(
+                        new ShowCoreRuntimeRequest().withRuntimeId(runtimeId)));
+        return response != null ? response.getAccessEndpoint() : null;
+    }
+
+    /**
+     * Same lookup the migrated {@link DestroyOperation} uses: list with the previous paging window
+     * and match the name exactly client-side (parity with the legacy behaviour; the request gained
+     * {@code match_type} in 3.1.226 but the CLI does not rely on it).
+     *
+     * <p>The list call goes through the generated {@code listCoreRuntimes} invoker on the shared
+     * HcClient: upstream 3.1.227 types {@code workload_identity_urn} as a string, so the generated
+     * items deserialize for every existing runtime.</p>
+     */
+    private static UUID findIdByName(ControlPlaneClient control, String name) {
+        ListCoreRuntimesResponse response = control.invoke("ListCoreRuntimes",
+                control.getSyncClient().listCoreRuntimesInvoker(new ListCoreRuntimesRequest().withName(name)
+                        .withMatchType(ListCoreRuntimesRequest.MatchTypeEnum.EXACT)
+                        .withOffset(1).withLimit(10)));
+        if (response.getItems() == null) {
+            return null;
+        }
+        for (CoreRunAgentRuntimeBasic item : response.getItems()) {
+            if (name.equals(item.getName())) {
+                return item.getId();
+            }
+        }
+        return null;
     }
 }

@@ -1,17 +1,39 @@
 package com.huaweicloud.agentarts.toolkit.operations;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.huaweicloud.agentarts.sdk.controlplane.ControlPlaneClient;
+import com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreRunIdentityCreateReqBodyEx;
+import com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreRunInvokeConfigEx;
+import com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreRunOutboundNetworkEx;
 import com.huaweicloud.agentarts.sdk.core.Constants;
 import com.huaweicloud.agentarts.sdk.core.config.AgentArtsConfig;
 import com.huaweicloud.agentarts.sdk.core.config.AgentArtsConfigList;
 import com.huaweicloud.agentarts.sdk.core.config.InvokeConfig;
 import com.huaweicloud.agentarts.sdk.core.config.RuntimeConfig;
 import com.huaweicloud.agentarts.sdk.core.config.SWRConfig;
+import com.huaweicloud.agentarts.sdk.core.util.HostArch;
 import com.huaweicloud.agentarts.sdk.core.util.JsonUtils;
-import com.huaweicloud.agentarts.sdk.service.runtime.RuntimeClient;
-import com.huaweicloud.agentarts.sdk.service.runtime.model.AgentInfo;
 import com.huaweicloud.agentarts.sdk.service.runtime.model.CreateAgentRequest;
 import com.huaweicloud.agentarts.sdk.service.swr.SWRServiceClient;
+import com.huaweicloud.sdk.agentarts.v1.model.CoreRunAgentRuntimeBasic;
+import com.huaweicloud.sdk.agentarts.v1.model.CoreRunArtifactSource;
+import com.huaweicloud.sdk.agentarts.v1.model.CoreRunEnvironmentVariable;
+import com.huaweicloud.sdk.agentarts.v1.model.CoreRunFileTransferConfig;
+import com.huaweicloud.sdk.agentarts.v1.model.CoreRunInvokeConfig;
+import com.huaweicloud.sdk.agentarts.v1.model.CoreRunObservability;
+import com.huaweicloud.sdk.agentarts.v1.model.CoreRunOutboundNetwork;
+import com.huaweicloud.sdk.agentarts.v1.model.CoreRunStorageConfig;
+import com.huaweicloud.sdk.agentarts.v1.model.CoreRunTagItem;
+import com.huaweicloud.sdk.agentarts.v1.model.CoreRunVpcConfig;
+import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreRuntimeRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreRuntimeRequestBody;
+import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreRuntimeResponse;
+import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimesRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimesResponse;
+import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreRunInvokeConfig;
+import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreRuntimeRequestBody;
+import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreRuntimeRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreRuntimeResponse;
 
 import java.io.File;
 import java.nio.file.Files;
@@ -22,6 +44,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * Deploy operation: build → SWR push → runtime create.
@@ -47,7 +70,8 @@ public class DeployOperation {
      * @param description agent description (overrides config)
      * @param skipBuild   skip Docker build/push, use the configured artifact URL directly
      * @param skipSsl     skip SSL verification
-     * @param platform    Docker build platform (e.g. "linux/amd64", "linux/arm64"); defaults to "linux/arm64"
+     * @param platform    Docker build platform (e.g. "linux/amd64", "linux/arm64"); defaults to the
+     *                    platform of the runtime architecture (existing runtime, configured arch or host)
      * @return {@code true} on success
      */
     public static boolean deployProject(String agentName, String mode, String imageTag,
@@ -64,10 +88,6 @@ public class DeployOperation {
         }
         if (localPort != null && (localPort < 1 || localPort > 65535)) {
             throw new IllegalArgumentException("local port must be between 1 and 65535");
-        }
-        String actualPlatform = (platform != null && !platform.isBlank()) ? platform : "linux/arm64";
-        if (!actualPlatform.matches("^[a-zA-Z0-9][a-zA-Z0-9._-]*/[a-zA-Z0-9][a-zA-Z0-9._-]*$")) {
-            throw new IllegalArgumentException("platform must be in os/arch format (e.g. linux/amd64, linux/arm64)");
         }
         boolean verifySsl = !skipSsl;
 
@@ -96,6 +116,17 @@ public class DeployOperation {
         String region = (agentCfg.getBase().getRegion() != null && !agentCfg.getBase().getRegion().isBlank())
                 ? agentCfg.getBase().getRegion() : Constants.getRegion();
         RuntimeConfig runtimeCfg = agentCfg.getRuntime() != null ? agentCfg.getRuntime() : new RuntimeConfig();
+
+        String actualArch = resolveArch(runtimeCfg.getArch());
+        runtimeCfg.setArch(actualArch);
+        // Only an image built here for the cloud runtime must match the runtime architecture; the
+        // platform is settled once the existing runtime is known (see the cloud mode below).
+        // A local image, a pre-built image (--skip-build) or a configured image URL is not bound
+        // by it, so an explicit platform is used as given there.
+        String configArtifactUrl = configuredArtifactUrl(runtimeCfg);
+        boolean buildsCloudImage = !local && !skipBuild && configArtifactUrl == null;
+        String actualPlatform = buildsCloudImage ? null : resolveFreePlatform(platform, actualArch);
+
         int servicePort = (runtimeCfg.getInvokeConfig() != null) ? runtimeCfg.getInvokeConfig().getPort() : 8080;
 
         System.out.println("Deploy Configuration:");
@@ -129,20 +160,45 @@ public class DeployOperation {
         }
 
         // ---- Cloud mode ----
-        String configArtifactUrl = null;
-        if (runtimeCfg.getArtifactSource() != null) {
-            Object url = runtimeCfg.getArtifactSource().get("url");
-            if (url != null && !"".equals(url) && !"null".equals(url)) {
-                configArtifactUrl = String.valueOf(url);
+        // Validate the inputs before any request is made.
+        SWRConfig swrCfg = agentCfg.getSwrConfig() != null ? agentCfg.getSwrConfig() : new SWRConfig();
+        String finalOrg = (swrOrg != null && !swrOrg.isBlank()) ? swrOrg : swrCfg.getOrganization();
+        String finalRepo = (swrRepo != null && !swrRepo.isBlank()) ? swrRepo : swrCfg.getRepository();
+        if (skipBuild && configArtifactUrl == null) {
+            throw new IllegalStateException("No artifact URL found in configuration. "
+                    + "When using --skip-build, set runtime.artifact_source.url in .agentarts_config.yaml.");
+        }
+        if (buildsCloudImage
+                && (finalOrg == null || finalOrg.isBlank() || finalRepo == null || finalRepo.isBlank())) {
+            throw new IllegalStateException("SWR organization and repository must be configured "
+                    + "(--swr-org/--swr-repo or swr_config in .agentarts_config.yaml).");
+        }
+
+        // Look the runtime up before any image is built: its architecture decides the image
+        // platform (an update cannot change it), and the result is reused by the
+        // create-or-update step below.
+        ControlPlaneClient control = new ControlPlaneClient(region, !verifySsl);
+        CoreRunAgentRuntimeBasic existing;
+        try {
+            existing = findByName(control, actualAgentName);
+        } catch (Exception e) {
+            System.err.println("Failed to create runtime: " + e.getMessage());
+            return false;
+        }
+        if (buildsCloudImage) {
+            String runtimeArch = existingRuntimeArch(existing);
+            String explicitPlatform = platform;
+            if (runtimeArch != null && !runtimeArch.equals(actualArch)) {
+                actualArch = alignArchWithRuntime(actualArch, runtimeArch);
+                explicitPlatform = platformMatchingRuntime(explicitPlatform, actualArch);
             }
+            runtimeCfg.setArch(actualArch);
+            actualPlatform = resolvePlatform(
+                    explicitPlatform, agentCfg.getBase().getPlatform(), actualArch);
         }
 
         String finalImage;
         if (skipBuild) {
-            if (configArtifactUrl == null) {
-                throw new IllegalStateException("No artifact URL found in configuration. "
-                        + "When using --skip-build, set runtime.artifact_source.url in .agentarts_config.yaml.");
-            }
             finalImage = configArtifactUrl;
             System.out.println("Step 1/1: Using configured image URL " + finalImage + " (--skip-build)");
         } else if (configArtifactUrl != null) {
@@ -150,14 +206,6 @@ public class DeployOperation {
             finalImage = configArtifactUrl;
             System.out.println("Using artifact_source.url from configuration: " + finalImage);
         } else {
-            SWRConfig swrCfg = agentCfg.getSwrConfig() != null ? agentCfg.getSwrConfig() : new SWRConfig();
-            String finalOrg = (swrOrg != null && !swrOrg.isBlank()) ? swrOrg : swrCfg.getOrganization();
-            String finalRepo = (swrRepo != null && !swrRepo.isBlank()) ? swrRepo : swrCfg.getRepository();
-            if (finalOrg == null || finalOrg.isBlank() || finalRepo == null || finalRepo.isBlank()) {
-                throw new IllegalStateException("SWR organization and repository must be configured "
-                        + "(--swr-org/--swr-repo or swr_config in .agentarts_config.yaml).");
-            }
-
             String localImage = actualAgentName + ":" + tag;
             System.out.println("Step 1/5: Building Docker image " + localImage);
             if (!buildProjectAndImage(actualAgentName, tag, projectDir, region, actualPlatform)) {
@@ -213,12 +261,11 @@ public class DeployOperation {
 
         // ---- Runtime create-or-update ----
         System.out.println("Step 5/5: Creating AgentArts runtime for '" + actualAgentName + "'");
-        AgentInfo agent = createAgentartsRuntime(actualAgentName, finalImage, region,
-                runtimeCfg, description, verifySsl);
-        if (agent == null) {
+        String runtimeId = createAgentartsRuntime(control, existing, actualAgentName, finalImage,
+                runtimeCfg, description);
+        if (runtimeId == null) {
             return false;
         }
-        String runtimeId = agent.getId();
 
         // Write agent_id back to config.
         AgentArtsConfigList fresh = ConfigOperation.loadConfig();
@@ -238,20 +285,418 @@ public class DeployOperation {
     }
 
     /**
-     * Create or update the AgentArts runtime via the control plane.
+     * Create or update the AgentArts runtime through the raw control plane.
+     *
+     * <p>Migrated off the hand-written {@code RuntimeClient}: the create-or-update decision
+     * (find-by-name → update-by-id, else create) and the failure output are unchanged, but the calls
+     * now go to {@code CreateCoreRuntime}/{@code UpdateCoreRuntime} through {@link ControlPlaneClient}
+     * on the generated {@code AgentArtsClient} invokers, which apply retry and failure logging on the
+     * shared {@code HcClient}.</p>
+     *
+     * <p>Fields upstream has not released yet are carried by the temporary supplements
+     * ({@link CoreRunInvokeConfigEx}) so {@code url_match_type} is not silently dropped.
+     * Placeholder blocks the service rejects are handled by {@link CoreRunIdentityCreateReqBodyEx}
+     * and {@link CoreRunOutboundNetworkEx} at serialization time. The runtime lookup reads the
+     * generated {@code ListCoreRuntimesResponse} and the create/update calls read the generated
+     * {@code CreateCoreRuntimeResponse} / {@code UpdateCoreRuntimeResponse} directly: upstream 3.1.227
+     * types {@code workload_identity_urn} as a string, so the generated responses deserialize the URN
+     * the service returns.</p>
+     *
+     * @param existing the runtime found by name beforehand ({@code null} to create), looked up by the
+     *                 caller before the image is built so its architecture can decide the platform
+     * @return the runtime id, or {@code null} when the call failed (already reported on stderr)
      */
-    static AgentInfo createAgentartsRuntime(String agentName, String swrImage, String region,
-                                            RuntimeConfig runtimeCfg, String description,
-                                            boolean verifySsl) {
-        try (RuntimeClient client = new RuntimeClient(region, verifySsl)) {
-            CreateAgentRequest req = buildCreateRequest(agentName, swrImage, runtimeCfg, description);
-            return client.createOrUpdateAgent(agentName, req);
+    static String createAgentartsRuntime(ControlPlaneClient control, CoreRunAgentRuntimeBasic existing,
+                                         String agentName, String swrImage, RuntimeConfig runtimeCfg,
+                                         String description) {
+        try {
+            CreateAgentRequest payload = buildCreateRequest(agentName, swrImage, runtimeCfg, description);
+
+            UUID runtimeId;
+            if (existing != null) {
+                UpdateCoreRuntimeResponse response = control.invoke("UpdateCoreRuntime",
+                        control.getSyncClient().updateCoreRuntimeInvoker(
+                                new UpdateCoreRuntimeRequest()
+                                        .withRuntimeId(existing.getId())
+                                        .withBody(toUpdateBody(payload))));
+                runtimeId = response.getId();
+            } else {
+                payload.withName(agentName);
+                CreateCoreRuntimeResponse response = control.invoke("CreateCoreRuntime",
+                        control.getSyncClient().createCoreRuntimeInvoker(
+                                new CreateCoreRuntimeRequest().withBody(toCreateBody(payload))));
+                runtimeId = response.getId();
+            }
+            return runtimeId != null ? runtimeId.toString() : null;
         } catch (Exception e) {
             System.err.println("Failed to create runtime: " + e.getMessage());
             return null;
         }
     }
 
+    /**
+     * Mirrors the migrated {@link DestroyOperation} lookup: same paging window, exact-name match.
+     *
+     * <p>The list call goes through the generated {@code listCoreRuntimes} invoker on the shared
+     * HcClient: upstream 3.1.227 types {@code workload_identity_urn} as a string, so the generated
+     * items deserialize for every existing runtime.</p>
+     */
+    private static CoreRunAgentRuntimeBasic findByName(ControlPlaneClient control, String name) {
+        ListCoreRuntimesResponse response = control.invoke("ListCoreRuntimes",
+                control.getSyncClient().listCoreRuntimesInvoker(new ListCoreRuntimesRequest().withName(name)
+                        .withMatchType(ListCoreRuntimesRequest.MatchTypeEnum.EXACT)
+                        .withOffset(1).withLimit(10)));
+        if (response.getItems() == null) {
+            return null;
+        }
+        for (CoreRunAgentRuntimeBasic item : response.getItems()) {
+            if (name.equals(item.getName())) {
+                return item;
+            }
+        }
+        return null;
+    }
+
+    /** Architecture of an existing runtime (normalized), or {@code null} when it is not reported. */
+    static String existingRuntimeArch(CoreRunAgentRuntimeBasic existing) {
+        return (existing == null || existing.getArch() == null) ? null
+                : HostArch.normalizeArch(existing.getArch().getValue());
+    }
+
+    /**
+     * Architecture to build the image for: an update cannot change a runtime's architecture, so
+     * the image follows an existing runtime instead of the configured or host architecture.
+     */
+    static String alignArchWithRuntime(String arch, String runtimeArch) {
+        if (runtimeArch == null || runtimeArch.equals(arch)) {
+            return arch;
+        }
+        System.out.println("Warning: the existing runtime uses architecture '" + runtimeArch
+                + "' while this deploy targets '" + arch + "'; building the image for "
+                + HostArch.platformForArch(runtimeArch) + " because a runtime's architecture cannot be updated.");
+        return runtimeArch;
+    }
+
+    /**
+     * The explicit {@code --platform} to keep once the runtime architecture is authoritative: it is
+     * returned as given when it matches that architecture, otherwise it is ignored with a warning
+     * (an error would wrongly blame a {@code --platform} that matches the existing runtime).
+     */
+    static String platformMatchingRuntime(String explicitPlatform, String runtimeArch) {
+        if (explicitPlatform == null || explicitPlatform.isBlank()
+                || explicitPlatform.trim().equals(HostArch.platformForArch(runtimeArch))) {
+            return explicitPlatform;
+        }
+        System.out.println("Warning: --platform '" + explicitPlatform.trim() + "' is ignored; building the image for "
+                + HostArch.platformForArch(runtimeArch) + " to match the existing runtime.");
+        return null;
+    }
+
+    /**
+     * Translate the normalized deploy payload into the generated create body.
+     *
+     * <p>{@link #buildCreateRequest} stays the single place where config defaults, null filtering
+     * and the {@code storage_config} array shape are decided; this method only binds that payload to
+     * the upstream models. Keys the generated models do not declare are ignored by the mapper.
+     * Placeholder authorizer/vpc blocks are dropped at serialization time by the temporary
+     * {@link CoreRunIdentityCreateReqBodyEx} / {@link CoreRunOutboundNetworkEx} supplements, so the
+     * config maps are bound straight through without any pre-filtering here.</p>
+     */
+    static CreateCoreRuntimeRequestBody toCreateBody(CreateAgentRequest payload) {
+        CreateCoreRuntimeRequestBody body = new CreateCoreRuntimeRequestBody()
+                .withName(payload.getName())
+                .withDescription(payload.getDescription())
+                .withArtifactSource(toArtifactSource(payload.getArtifactSource()))
+                .withEnvironmentVariables(toEnvironmentVariables(payload.getEnvironmentVariables()))
+                .withIdentityConfiguration(
+                        convert(payload.getIdentityConfiguration(), CoreRunIdentityCreateReqBodyEx.class))
+                .withExecutionAgencyName(payload.getExecutionAgencyName())
+                .withNetworkConfig(toNetworkConfig(payload.getNetworkConfig()))
+                .withAgentGatewayId(toUuid(payload.getAgentGatewayId()))
+                .withInvokeConfig(toCreateInvokeConfig(payload.getInvokeConfig()))
+                .withObservability(convert(payload.getObservability(), CoreRunObservability.class))
+                .withStorageConfig(convert(payload.getStorageConfig(), CoreRunStorageConfig.class))
+                .withTags(toTags(payload.getTags()));
+        if (payload.getArch() != null && !payload.getArch().isBlank()) {
+            body.withArch(CreateCoreRuntimeRequestBody.ArchEnum.fromValue(payload.getArch()));
+        }
+        return body;
+    }
+
+    /**
+     * Translate the same payload into the generated update body, sending only the fields the
+     * upstream update definition declares (aligned with the upstream design: network_config,
+     * agent_gateway_id and arch exist on create only, so updates do not send them).
+     *
+     * <p>The previous implementation also sent network_config/agent_gateway_id on update; that
+     * legacy behaviour is intentionally dropped here together with the temporary supplement.</p>
+     */
+    static UpdateCoreRuntimeRequestBody toUpdateBody(CreateAgentRequest payload) {
+        return new UpdateCoreRuntimeRequestBody()
+                .withDescription(payload.getDescription())
+                .withArtifactSource(toArtifactSource(payload.getArtifactSource()))
+                .withEnvironmentVariables(toEnvironmentVariables(payload.getEnvironmentVariables()))
+                .withInvokeConfig(toUpdateInvokeConfig(payload.getInvokeConfig()))
+                .withObservability(convert(payload.getObservability(), CoreRunObservability.class))
+                .withStorageConfig(convert(payload.getStorageConfig(), CoreRunStorageConfig.class))
+                .withTags(toTags(payload.getTags()))
+                .withExecutionAgencyName(payload.getExecutionAgencyName());
+    }
+
+    /** Create-path invoke_config; {@code url_match_type} rides on the temporary supplement. */
+    static CoreRunInvokeConfigEx toCreateInvokeConfig(Map<String, Object> invokeConfig) {
+        if (invokeConfig == null) {
+            return null;
+        }
+        CoreRunInvokeConfigEx invoke = new CoreRunInvokeConfigEx();
+        invoke.setPort(toInteger(invokeConfig.get("port")));
+        invoke.setProtocol(CoreRunInvokeConfig.ProtocolEnum.fromValue(asString(invokeConfig.get("protocol"))));
+        invoke.setFileTransferConfig(
+                convert(asMap(invokeConfig.get("file_transfer_config")), CoreRunFileTransferConfig.class));
+        invoke.setUrlMatchType(asString(invokeConfig.get("url_match_type")));
+        return invoke;
+    }
+
+    /**
+     * Update-path invoke_config: the upstream update definition declares only port/protocol
+     * (file_transfer_config and url_match_type are create-only, aligned with the upstream design).
+     */
+    static UpdateCoreRunInvokeConfig toUpdateInvokeConfig(Map<String, Object> invokeConfig) {
+        if (invokeConfig == null) {
+            return null;
+        }
+        UpdateCoreRunInvokeConfig invoke = new UpdateCoreRunInvokeConfig();
+        invoke.setPort(toInteger(invokeConfig.get("port")));
+        invoke.setProtocol(UpdateCoreRunInvokeConfig.ProtocolEnum.fromValue(asString(invokeConfig.get("protocol"))));
+        return invoke;
+    }
+
+    /** Canonical runtime architecture, defaulting to the host when unset. */
+    static String resolveArch(String configuredArch) {
+        return (configuredArch == null || configuredArch.isBlank())
+                ? HostArch.detectArch() : HostArch.normalizeArch(configuredArch);
+    }
+
+    /**
+     * Derive the Docker platform from the runtime architecture. A requested platform
+     * (CLI flag or {@code base.platform}) must agree with it; a mismatch is rejected instead of
+     * producing an image whose architecture differs from the runtime.
+     */
+    static String resolvePlatform(String explicitPlatform, String configuredPlatform, String arch) {
+        String derived = HostArch.platformForArch(arch);
+        if (explicitPlatform != null && !explicitPlatform.isBlank()
+                && !explicitPlatform.trim().equals(derived)) {
+            throw new IllegalArgumentException("platform '" + explicitPlatform
+                    + "' conflicts with runtime.arch '" + arch + "' (expected " + derived
+                    + "). Update --platform so both target the same architecture.");
+        }
+        if (configuredPlatform != null && !configuredPlatform.isBlank()
+                && !configuredPlatform.trim().equals(derived)) {
+            // Old init templates wrote platform=linux/amd64 together with arch=arm64. The
+            // runtime architecture is authoritative; correct the stale value instead of
+            // blocking the deployment.
+            System.out.println("Warning: base.platform '" + configuredPlatform
+                    + "' conflicts with runtime.arch '" + arch + "'; using " + derived + ".");
+        }
+        return derived;
+    }
+
+    /**
+     * Platform for an image that is not bound to the cloud runtime (local mode, {@code --skip-build}
+     * or a configured image URL): the requested platform when given, else the one derived from arch.
+     */
+    static String resolveFreePlatform(String explicitPlatform, String arch) {
+        return (explicitPlatform != null && !explicitPlatform.isBlank())
+                ? explicitPlatform.trim() : HostArch.platformForArch(arch);
+    }
+
+    /** Image URL configured in {@code runtime.artifact_source.url}, or {@code null} when unset. */
+    static String configuredArtifactUrl(RuntimeConfig runtimeCfg) {
+        if (runtimeCfg.getArtifactSource() == null) {
+            return null;
+        }
+        Object url = runtimeCfg.getArtifactSource().get("url");
+        return (url != null && !"".equals(url) && !"null".equals(url)) ? String.valueOf(url) : null;
+    }
+
+    /**
+     * Bind {@code runtime.artifact_source} to the generated model without silently dropping keys.
+     * The generated model only declares {@code url}/{@code commands}; values it cannot carry must
+     * fail loudly instead of producing a deployment that differs from the user's configuration.
+     */
+    static CoreRunArtifactSource toArtifactSource(Map<String, Object> source) {
+        if (source == null) {
+            return null;
+        }
+        CoreRunArtifactSource result = new CoreRunArtifactSource();
+        for (Map.Entry<String, Object> entry : source.entrySet()) {
+            String key = entry.getKey();
+            Object value = entry.getValue();
+            if (value == null) {
+                continue;
+            }
+            switch (key) {
+                case "url":
+                    result.setUrl(asString(value));
+                    break;
+                case "commands":
+                    result.setCommands(toStringList("runtime.artifact_source.commands", value));
+                    break;
+                case "swr_instance_id":
+                    throw new IllegalArgumentException(
+                            "runtime.artifact_source.swr_instance_id is not supported by the generated SDK; "
+                                    + "remove it or use runtime.artifact_source.url");
+                default:
+                    throw new IllegalArgumentException(
+                            "Unsupported runtime.artifact_source field: " + key);
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Bind {@code runtime.network_config} explicitly, mapping the template's legacy
+     * {@code security_group_id} key to the generated {@code security_group_ids} field and rejecting
+     * keys that would otherwise be dropped by the mapper.
+     */
+    static CoreRunOutboundNetworkEx toNetworkConfig(Map<String, Object> source) {
+        if (source == null) {
+            return null;
+        }
+        CoreRunOutboundNetworkEx result = new CoreRunOutboundNetworkEx();
+        for (Map.Entry<String, Object> entry : source.entrySet()) {
+            String key = entry.getKey();
+            Object value = entry.getValue();
+            if (value == null) {
+                continue;
+            }
+            switch (key) {
+                case "network_mode":
+                    result.setNetworkMode(CoreRunOutboundNetwork.NetworkModeEnum.fromValue(asString(value)));
+                    break;
+                case "vpc_config":
+                    if (!(value instanceof Map)) {
+                        throw new IllegalArgumentException("runtime.network_config.vpc_config must be an object");
+                    }
+                    result.setVpcConfig(toVpcConfig(asMap(value)));
+                    break;
+                default:
+                    throw new IllegalArgumentException(
+                            "Unsupported runtime.network_config field: " + key);
+            }
+        }
+        return result;
+    }
+
+    private static CoreRunVpcConfig toVpcConfig(Map<String, Object> vpc) {
+        if (vpc == null) {
+            return null;
+        }
+        Object pluralGroups = vpc.get("security_group_ids");
+        Object singularGroup = vpc.get("security_group_id");
+        if (pluralGroups != null && singularGroup != null) {
+            throw new IllegalArgumentException(
+                    "runtime.network_config.vpc_config must use either security_group_id or "
+                            + "security_group_ids, not both");
+        }
+        CoreRunVpcConfig result = new CoreRunVpcConfig();
+        for (Map.Entry<String, Object> entry : vpc.entrySet()) {
+            String key = entry.getKey();
+            Object value = entry.getValue();
+            if (value == null) {
+                continue;
+            }
+            switch (key) {
+                case "vpc_id":
+                    result.setVpcId(asString(value));
+                    break;
+                case "subnet_id":
+                    result.setSubnetId(asString(value));
+                    break;
+                case "security_group_id":
+                case "security_group_ids":
+                    List<String> groups = toStringList("runtime.network_config.vpc_config." + key, value);
+                    if (!groups.isEmpty()) {
+                        result.setSecurityGroupIds(groups);
+                    }
+                    break;
+                default:
+                    throw new IllegalArgumentException(
+                            "Unsupported runtime.network_config.vpc_config field: " + key);
+            }
+        }
+        return result;
+    }
+
+    private static List<String> toStringList(String field, Object value) {
+        if (value instanceof String) {
+            return List.of((String) value);
+        }
+        if (!(value instanceof List)) {
+            throw new IllegalArgumentException(field + " must be a string or a list of strings");
+        }
+        List<String> result = new ArrayList<>();
+        for (Object item : (List<?>) value) {
+            if (!(item instanceof String)) {
+                throw new IllegalArgumentException(field + " must contain only strings");
+            }
+            result.add((String) item);
+        }
+        return result;
+    }
+
+    private static <T> T convert(Map<String, Object> source, Class<T> type) {
+        return source == null ? null : MAPPER.convertValue(source, type);
+    }
+
+    private static List<CoreRunEnvironmentVariable> toEnvironmentVariables(List<Map<String, String>> source) {
+        if (source == null) {
+            return null;
+        }
+        List<CoreRunEnvironmentVariable> result = new ArrayList<>();
+        for (Map<String, String> entry : source) {
+            result.add(new CoreRunEnvironmentVariable().withKey(entry.get("key")).withValue(entry.get("value")));
+        }
+        return result;
+    }
+
+    private static List<CoreRunTagItem> toTags(List<Map<String, String>> source) {
+        if (source == null) {
+            return null;
+        }
+        List<CoreRunTagItem> result = new ArrayList<>();
+        for (Map<String, String> entry : source) {
+            result.add(new CoreRunTagItem().withKey(entry.get("key")).withValue(entry.get("value")));
+        }
+        return result;
+    }
+
+    private static UUID toUuid(String value) {
+        return (value == null || value.isBlank()) ? null : UUID.fromString(value);
+    }
+
+    private static Integer toInteger(Object value) {
+        return value instanceof Number ? ((Number) value).intValue() : null;
+    }
+
+    private static String asString(Object value) {
+        return value != null ? String.valueOf(value) : null;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> asMap(Object value) {
+        return value instanceof Map ? (Map<String, Object>) value : null;
+    }
+
+    /**
+     * Normalize the YAML runtime config into the deploy payload: defaults, null filtering and the
+     * {@code storage_config} array shape.
+     *
+     * <p>This is now a pure config-normalization step, not a control-plane call. The payload is
+     * translated into the generated upstream models by {@link #toCreateBody}/{@link #toUpdateBody}
+     * and sent through {@link ControlPlaneClient}; {@code CreateAgentRequest} is only reused as the
+     * intermediate DTO so the normalization rules (and their tests) stay in one place.</p>
+     */
     @SuppressWarnings("unchecked")
     static CreateAgentRequest buildCreateRequest(String agentName, String swrImage,
                                                   RuntimeConfig runtimeCfg, String description) {
@@ -424,14 +869,35 @@ public class DeployOperation {
         // with "Invalid image, fail to parse 'manifest.json'". A single-platform
         // build with --provenance=false yields a classic Docker v2 schema-2
         // manifest that SWR accepts.
-        int code = runProcess(Arrays.asList("docker", "build", "--provenance=false",
-                "--platform=" + platform, "-t", agentName + ":" + tag, "."),
-                projectDir.toFile(), null, "docker build");
+        //
+        // --provenance is a BuildKit-only flag: the legacy builder exits 125 with
+        // "unknown flag: --provenance". SWR basic edition needs the legacy builder
+        // (DOCKER_BUILDKIT=0), which already emits a classic single-platform
+        // schema-2 image, so the flag is only passed when BuildKit is in use.
+        // --platform is accepted by both builders and stays unconditional.
+        List<String> buildCmd = dockerBuildCommand(agentName, tag, platform,
+                System.getenv("DOCKER_BUILDKIT"));
+        int code = runProcess(buildCmd, projectDir.toFile(), null, "docker build");
         if (code != 0) {
             System.err.println("  docker build failed (exit " + code + ")");
             return false;
         }
         return true;
+    }
+
+    /**
+     * Assemble the {@code docker build} command. {@code --provenance} is BuildKit-only, so it is
+     * omitted when {@code DOCKER_BUILDKIT=0} selects the legacy builder; {@code --platform} is
+     * accepted by both.
+     */
+    static List<String> dockerBuildCommand(String agentName, String tag, String platform,
+                                           String buildKitEnv) {
+        List<String> cmd = new ArrayList<>(Arrays.asList("docker", "build"));
+        if (!"0".equals(buildKitEnv)) {
+            cmd.add("--provenance=false");
+        }
+        cmd.addAll(Arrays.asList("--platform=" + platform, "-t", agentName + ":" + tag, "."));
+        return cmd;
     }
 
     private static boolean runContainer(String imageName, String tag, int port, Path projectDir) {

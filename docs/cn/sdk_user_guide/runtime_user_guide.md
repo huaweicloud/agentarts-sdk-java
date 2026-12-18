@@ -303,23 +303,327 @@ RuntimeClient 采用**双平面架构**：
 import com.huaweicloud.agentarts.sdk.service.runtime.RuntimeClient;
 
 // 默认（自动检测 region，SSL 验证开启）
-try (RuntimeClient client = new RuntimeClient()) { ... }
+try (RuntimeClient runtimeClient = new RuntimeClient()) { ... }
 
 // 指定 region
-try (RuntimeClient client = new RuntimeClient("cn-north-4")) { ... }
+try (RuntimeClient runtimeClient = new RuntimeClient("cn-north-4")) { ... }
 
 // 指定 region + 关闭 SSL 验证
-try (RuntimeClient client = new RuntimeClient("cn-southwest-2", false)) { ... }
+try (RuntimeClient runtimeClient = new RuntimeClient("cn-southwest-2", false)) { ... }
 
 // 设置 Bearer Token（数据面认证）
-client.setAuthToken("your-bearer-token");
+runtimeClient.setAuthToken("your-bearer-token");
 ```
 
-### 控制面：Agent CRUD
+### 管理面方法调用
+
+> **须知**
+>
+> 为与华为云SDK保持同步更新，管理面方法的调用方式发生变更，需使用请求类构造参数，调用后返回对应的响应类。原有调用方式暂时保留，后续不再更新，计划下线，建议您尽快完成切换。
+
+智能体与智能体端点的管理面方法通过`ControlPlaneClient`调用：使用华为云SDK提供的请求类构造参数，调用后返回对应的响应类。配置项与异常说明请参见[管理面API调用方式变更说明](management_plane_migration.md)。
+
+**表1** 存量管理面方法对照
+
+| 存量管理面方法（暂时保留） | 新方法 | 说明 |
+| --- | --- | --- |
+| `createAgent(name, description)` / `createAgent(CreateAgentRequest)` | **createCoreRuntime** | 创建智能体 |
+| `updateAgent(agentId, UpdateAgentRequest)` | **updateCoreRuntime** | 更新智能体 |
+| `getAgents()` / `getAgents(name, offset, limit)` | **listCoreRuntimes** | 查询智能体列表 |
+| `findAgentById(agentId)` | **showCoreRuntime** | 获取智能体详情 |
+| `findAgentByName(agentName)` | **listCoreRuntimes** | 按名称查询：`withName(...)`过滤后精确匹配名称 |
+| `deleteAgentByName(agentName)` | **listCoreRuntimes** + **deleteCoreRuntime** | 按名称删除：先查列表取 ID，再按 ID 删除 |
+| `createOrUpdateAgent(agentName, CreateAgentRequest)` | **listCoreRuntimes** + **createCoreRuntime** / **updateCoreRuntime** | 创建或更新：需自行组合查询与创建/更新 |
+| `createAgentEndpoint(agentId, name)` / `createAgentEndpoint(agentId, name, type, config, targetVersionName)` | **createCoreRuntimeEndpoint** | 创建智能体端点 |
+| `updateAgentEndpoint(agentId, endpointId, config)` | **updateCoreRuntimeEndpoint** | 更新智能体端点 |
+| `findAgentEndpoint(agentId, endpointId)` | **showCoreRuntimeEndpoint** | 获取智能体端点详情 |
+| `deleteAgentEndpoint(agentId, endpointId)` | **deleteCoreRuntimeEndpoint** | 删除智能体端点 |
+
+存量方法参数中的`CreateAgentRequest`、`UpdateAgentRequest`是 SDK 自有模型类，与新方法的请求类不是同一个类。
+
+**表2** 管理面方法请求与响应类
+
+| 新方法 | 请求类 | 响应类 | 参数说明 |
+| --- | --- | --- | --- |
+| createCoreRuntime | CreateCoreRuntimeRequest | CreateCoreRuntimeResponse | [创建智能体](https://support.huaweicloud.com/api-agentarts/CreateCoreRuntime.html) |
+| updateCoreRuntime | UpdateCoreRuntimeRequest | UpdateCoreRuntimeResponse | [智能体运行时](https://support.huaweicloud.com/api-agentarts/agentarts_07_0032.html) |
+| deleteCoreRuntime | DeleteCoreRuntimeRequest | DeleteCoreRuntimeResponse | 同上 |
+| showCoreRuntime | ShowCoreRuntimeRequest | ShowCoreRuntimeResponse | 同上 |
+| listCoreRuntimes | ListCoreRuntimesRequest | ListCoreRuntimesResponse | 同上 |
+| createCoreRuntimeEndpoint | CreateCoreRuntimeEndpointRequest | CreateCoreRuntimeEndpointResponse | 同上 |
+| updateCoreRuntimeEndpoint | UpdateCoreRuntimeEndpointRequest | UpdateCoreRuntimeEndpointResponse | 同上 |
+| deleteCoreRuntimeEndpoint | DeleteCoreRuntimeEndpointRequest | DeleteCoreRuntimeEndpointResponse | 同上 |
+| showCoreRuntimeEndpoint | ShowCoreRuntimeEndpointRequest | ShowCoreRuntimeEndpointResponse | 同上 |
+| listCoreRuntimeEndpoints | ListCoreRuntimeEndpointsRequest | ListCoreRuntimeEndpointsResponse | 同上 |
+
+字段说明、是否必选、取值范围请参见[API参考](https://support.huaweicloud.com/api-agentarts/agentarts_07_0001.html)中对应接口页。请求体中的嵌套配置使用华为云SDK的模型类构造，例如`CoreRunArtifactSource`、`CoreRunIdentityCreateReqBody`、`CoreRunInvokeConfig`、`CoreRunRoutingConfiguration`。
+
+`getSyncClient()`还提供`listCoreRuntimeVersions`（查询智能体版本列表）等方法，构造对应请求类即可调用。
+
+> 请求类中的`runtimeId`、`endpointId`类型为`java.util.UUID`，响应类的`getId()`同样返回`UUID`。若手上是字符串 ID，请用`UUID.fromString(id)`转换。
+
+**创建智能体**
+
+```java
+import com.huaweicloud.agentarts.sdk.controlplane.ControlPlaneClient;
+import com.huaweicloud.sdk.agentarts.v1.model.CoreRunArtifactSource;
+import com.huaweicloud.sdk.agentarts.v1.model.CoreRunAuthorizerType;
+import com.huaweicloud.sdk.agentarts.v1.model.CoreRunIdentityCreateReqBody;
+import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreRuntimeRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreRuntimeRequestBody;
+import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreRuntimeResponse;
+
+import java.util.UUID;
+
+ControlPlaneClient cp = new ControlPlaneClient("cn-southwest-2");
+CreateCoreRuntimeResponse resp = cp.getSyncClient().createCoreRuntime(
+        new CreateCoreRuntimeRequest().withBody(new CreateCoreRuntimeRequestBody()
+                .withName("my-agent")
+                .withDescription("my agent description")
+                .withArtifactSource(new CoreRunArtifactSource()
+                        .withUrl("swr.cn-southwest-2.myhuaweicloud.com/my-org/my-agent:v1"))
+                .withIdentityConfiguration(new CoreRunIdentityCreateReqBody()
+                        .withAuthorizerType(CoreRunAuthorizerType.IAM))));
+UUID runtimeId = resp.getId();
+System.out.println(resp.getName() + " " + resp.getLatestVersion());
+```
+
+**查询智能体列表**
+
+```java
+import com.huaweicloud.sdk.agentarts.v1.model.CoreRunAgentRuntimeBasic;
+import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimesRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimesResponse;
+
+ListCoreRuntimesResponse resp = cp.getSyncClient().listCoreRuntimes(
+        new ListCoreRuntimesRequest().withName("my-agent").withOffset(1).withLimit(10));
+System.out.println(resp.getTotal());
+if (resp.getItems() != null) {
+    for (CoreRunAgentRuntimeBasic item : resp.getItems()) {
+        System.out.println(item.getId() + " " + item.getName());
+    }
+}
+```
+
+**获取智能体详情**
+
+```java
+import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreRuntimeRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreRuntimeResponse;
+
+ShowCoreRuntimeResponse resp = cp.getSyncClient().showCoreRuntime(
+        new ShowCoreRuntimeRequest().withRuntimeId(runtimeId));
+System.out.println(resp.getName());
+```
+
+**更新智能体**
+
+```java
+import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreRuntimeRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreRuntimeRequestBody;
+import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreRuntimeResponse;
+
+UpdateCoreRuntimeResponse resp = cp.getSyncClient().updateCoreRuntime(
+        new UpdateCoreRuntimeRequest()
+                .withRuntimeId(runtimeId)
+                .withBody(new UpdateCoreRuntimeRequestBody()
+                        .withDescription("updated description")));
+```
+
+> **与存量更新行为的差异**：存量`UpdateAgentRequest`支持`networkConfig`/`agentGatewayId`，新`UpdateCoreRuntimeRequestBody`不包含这两个字段（以及`arch`）——它们为创建时字段，`updateCoreRuntime`无法修改；其余字段（description、artifactSource、environmentVariables、invokeConfig、observability、storageConfig、tags、executionAgencyName、lifecycleConfig、specs）与存量一一对应。
+
+**按名称删除智能体**
+
+```java
+import com.huaweicloud.sdk.agentarts.v1.model.DeleteCoreRuntimeRequest;
+
+ListCoreRuntimesResponse list = cp.getSyncClient().listCoreRuntimes(
+        new ListCoreRuntimesRequest().withName("my-agent").withOffset(1).withLimit(10));
+if (list.getItems() != null) {
+    for (CoreRunAgentRuntimeBasic item : list.getItems()) {
+        if ("my-agent".equals(item.getName())) {
+            cp.getSyncClient().deleteCoreRuntime(
+                    new DeleteCoreRuntimeRequest().withRuntimeId(item.getId()));
+            break;
+        }
+    }
+}
+```
+
+**创建智能体端点**
+
+```java
+import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreRuntimeEndpointRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreRuntimeEndpointRequestBody;
+import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreRuntimeEndpointResponse;
+
+CreateCoreRuntimeEndpointResponse ep = cp.getSyncClient().createCoreRuntimeEndpoint(
+        new CreateCoreRuntimeEndpointRequest()
+                .withRuntimeId(runtimeId)
+                .withBody(new CreateCoreRuntimeEndpointRequestBody()
+                        .withName("my-endpoint")
+                        .withTargetVersionName("v1")));
+UUID endpointId = ep.getId();
+```
+
+**查询智能体端点列表**
+
+```java
+import com.huaweicloud.sdk.agentarts.v1.model.CoreRunRuntimeEndpoint;
+import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimeEndpointsRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimeEndpointsResponse;
+
+ListCoreRuntimeEndpointsResponse eps = cp.getSyncClient().listCoreRuntimeEndpoints(
+        new ListCoreRuntimeEndpointsRequest().withRuntimeId(runtimeId).withOffset(1).withLimit(10));
+if (eps.getItems() != null) {
+    for (CoreRunRuntimeEndpoint item : eps.getItems()) {
+        System.out.println(item.getId() + " " + item.getName());
+    }
+}
+```
+
+**更新与删除智能体端点**
+
+```java
+import com.huaweicloud.sdk.agentarts.v1.model.CoreRunRoutingConfiguration;
+import com.huaweicloud.sdk.agentarts.v1.model.CoreRunVersionWeight;
+import com.huaweicloud.sdk.agentarts.v1.model.DeleteCoreRuntimeEndpointRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreRuntimeEndpointRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreRuntimeEndpointRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreRuntimeEndpointRequestBody;
+
+import java.util.List;
+
+// 获取端点详情
+cp.getSyncClient().showCoreRuntimeEndpoint(
+        new ShowCoreRuntimeEndpointRequest().withRuntimeId(runtimeId).withEndpointId(endpointId));
+
+// 更新端点：调整目标版本与版本流量权重
+cp.getSyncClient().updateCoreRuntimeEndpoint(
+        new UpdateCoreRuntimeEndpointRequest()
+                .withRuntimeId(runtimeId)
+                .withEndpointId(endpointId)
+                .withBody(new UpdateCoreRuntimeEndpointRequestBody()
+                        .withTargetVersionName("v2")
+                        .withRoutingConfig(new CoreRunRoutingConfiguration()
+                                .withVersionWeights(List.of(new CoreRunVersionWeight()
+                                        .withVersionName("v2").withWeight(100.0f))))));
+
+// 删除端点
+cp.getSyncClient().deleteCoreRuntimeEndpoint(
+        new DeleteCoreRuntimeEndpointRequest().withRuntimeId(runtimeId).withEndpointId(endpointId));
+```
+
+**按名称定位智能体端点（等价存量按 endpoint 名称操作）**
+
+存量`updateAgentEndpoint`/`deleteAgentEndpoint`/`findAgentEndpoint`按端点名称定位，新接口使用`endpointId`。等价写法为先查列表取 ID：
+
+```java
+import com.huaweicloud.sdk.agentarts.v1.model.CoreRunRuntimeEndpoint;
+import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimeEndpointsRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimeEndpointsResponse;
+
+import java.util.UUID;
+
+ListCoreRuntimeEndpointsResponse eps = cp.getSyncClient().listCoreRuntimeEndpoints(
+        new ListCoreRuntimeEndpointsRequest().withRuntimeId(runtimeId).withLimit(100));
+UUID resolvedEndpointId = null;
+if (eps.getItems() != null) {
+    for (CoreRunRuntimeEndpoint item : eps.getItems()) {
+        if ("your_endpoint_name".equals(item.getName())) {
+            resolvedEndpointId = item.getId();
+            break;
+        }
+    }
+}
+```
+
+**查询版本与规格**
+
+```java
+import com.huaweicloud.sdk.agentarts.v1.model.CoreRunRuntimeVersion;
+import com.huaweicloud.sdk.agentarts.v1.model.CoreRuntimeSpecsResp;
+import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimeSpecsRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimeSpecsResponse;
+import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimeVersionsRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimeVersionsResponse;
+
+ListCoreRuntimeVersionsResponse versions = cp.getSyncClient().listCoreRuntimeVersions(
+        new ListCoreRuntimeVersionsRequest().withRuntimeId(runtimeId).withLimit(10));
+System.out.println(versions.getTotal());
+if (versions.getItems() != null) {
+    for (CoreRunRuntimeVersion item : versions.getItems()) {
+        System.out.println(item.getVersion());
+    }
+}
+
+ListCoreRuntimeSpecsResponse specs = cp.getSyncClient().listCoreRuntimeSpecs(
+        new ListCoreRuntimeSpecsRequest());
+if (specs.getSpecs() != null) {
+    for (CoreRuntimeSpecsResp spec : specs.getSpecs()) {
+        System.out.println(spec.getCpuMilliCores() + " " + spec.getMemorySize());
+    }
+}
+```
+
+**管理运行时标签**
+
+```java
+import com.huaweicloud.sdk.agentarts.v1.model.BatchCreateCoreRuntimeTagsRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.BatchCreateCoreRuntimeTagsRequestBody;
+import com.huaweicloud.sdk.agentarts.v1.model.BatchDeleteCoreRuntimeTagsRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.BatchDeleteRuntimeTagsRequestBody;
+import com.huaweicloud.sdk.agentarts.v1.model.CoreRunTagForPostTMS;
+import com.huaweicloud.sdk.agentarts.v1.model.CoreRunTagForTMS;
+import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimeTagsRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimeTagsResponse;
+
+import java.util.List;
+
+cp.getSyncClient().batchCreateCoreRuntimeTags(
+        new BatchCreateCoreRuntimeTagsRequest()
+                .withRuntimeId(runtimeId)
+                .withBody(new BatchCreateCoreRuntimeTagsRequestBody()
+                        .withTags(List.of(new CoreRunTagForPostTMS()
+                                .withKey("env").withValue("prod")))));
+
+ListCoreRuntimeTagsResponse tags = cp.getSyncClient().listCoreRuntimeTags(
+        new ListCoreRuntimeTagsRequest().withRuntimeId(runtimeId));
+if (tags.getTags() != null) {
+    for (CoreRunTagForTMS tag : tags.getTags()) {
+        System.out.println(tag.getKey() + "=" + tag.getValue());
+    }
+}
+
+cp.getSyncClient().batchDeleteCoreRuntimeTags(
+        new BatchDeleteCoreRuntimeTagsRequest()
+                .withRuntimeId(runtimeId)
+                .withBody(new BatchDeleteRuntimeTagsRequestBody()
+                        .withTags(List.of(new CoreRunTagForPostTMS()
+                                .withKey("env").withValue("prod")))));
+```
+
+查询账号下全部运行时标签使用`listAllCoreRuntimeTags`；按标签过滤使用`listCoreRuntimeByTags`；按标签统计数量使用`showCoreRuntimeNumsByTags`。访问方式标签方法与运行时标签方法一一对应，资源 ID 参数为`endpointId`。
+
+**异步调用**
+
+```java
+import java.util.concurrent.CompletableFuture;
+
+CompletableFuture<ListCoreRuntimesResponse> future = cp.getAsyncClient()
+        .listCoreRuntimesAsync(new ListCoreRuntimesRequest().withLimit(10));
+ListCoreRuntimesResponse resp = future.join();
+```
+
+智能体调用、命令执行、文件上传下载、会话管理等数据面方法的调用方式不变，无需修改。
+
+### 存量管理面方法：Agent CRUD
+
+> 存量方法，后续不再更新，计划下线。建议改用新方法，请参见[管理面方法调用](#管理面方法调用)。
 
 ```java
 // 创建 Agent（仅必填参数）
-AgentInfo agent = client.createAgent("my-agent", "my agent description");
+AgentInfo agent = runtimeClient.createAgent("my-agent", "my agent description");
 String agentId = agent.getId();
 
 // 创建 Agent（完整参数，用 CreateAgentRequest 构造）
@@ -335,63 +639,65 @@ CreateAgentRequest req = new CreateAgentRequest()
     .withAgentGatewayId("gateway-id")              // Agent 网关 ID（可省略）
     .withEnvironmentVariables(envVars)             // List<Map<String,String>>: 环境变量（可省略）
     .withTags(tagsConfig);                         // List<Map<String,String>>: 标签（可省略）
-agent = client.createAgent(req);
+agent = runtimeClient.createAgent(req);
 
 // 更新 Agent
-AgentInfo updated = client.updateAgent(agentId,
+AgentInfo updated = runtimeClient.updateAgent(agentId,
     new UpdateAgentRequest().withDescription("updated description"));
 
 // 创建或更新（先按名称查找，存在则更新，不存在则创建）
-agent = client.createOrUpdateAgent("my-agent",
+agent = runtimeClient.createOrUpdateAgent("my-agent",
     new CreateAgentRequest().withDescription("description"));
 
 // 列出 Agent（分页）
-AgentListResponse resp = client.getAgents("name-filter", 1, 10);
+AgentListResponse resp = runtimeClient.getAgents("name-filter", 1, 10);
 List<AgentInfo> agents = resp.getItems();
-List<AgentInfo> allAgents = client.getAgents().getItems();  // 默认分页
+List<AgentInfo> allAgents = runtimeClient.getAgents().getItems();  // 默认分页
 
 // 按名称查找（null 表示未找到）
-AgentInfo found = client.findAgentByName("my-agent");
+AgentInfo found = runtimeClient.findAgentByName("my-agent");
 
 // 按 ID 查找
-AgentInfo foundById = client.findAgentById(agentId);
+AgentInfo foundById = runtimeClient.findAgentById(agentId);
 
 // 按名称删除（内部先查找 ID，再删除）
-boolean deleted = client.deleteAgentByName("my-agent");
+boolean deleted = runtimeClient.deleteAgentByName("my-agent");
 ```
 
-### 控制面：Endpoint CRUD
+### 存量管理面方法：Endpoint CRUD
+
+> 存量方法，后续不再更新，计划下线。建议改用新方法，请参见[管理面方法调用](#管理面方法调用)。
 
 ```java
 // 创建 Endpoint（仅 agentId + 名称，返回含 endpoint UUID）
-AgentEndpointInfo ep = client.createAgentEndpoint(agentId, "my-endpoint");
+AgentEndpointInfo ep = runtimeClient.createAgentEndpoint(agentId, "my-endpoint");
 String endpointId = ep.getId();  // 后续 update/find/delete 用此 UUID
 
 // 创建 Endpoint（带类型、配置、目标版本名）
-ep = client.createAgentEndpoint(
+ep = runtimeClient.createAgentEndpoint(
     agentId, "my-endpoint", "invocations", Map.of("timeout", 30), "v1"
 );
 
 // 更新 Endpoint（第 2 个参数是 endpoint UUID，不是名称）
-AgentEndpointInfo updated = client.updateAgentEndpoint(
+AgentEndpointInfo updated = runtimeClient.updateAgentEndpoint(
     agentId, endpointId, Map.of("timeout", 60)
 );
 
 // 查找 Endpoint（第 2 个参数是 endpoint UUID）
-AgentEndpointInfo found = client.findAgentEndpoint(agentId, endpointId);
+AgentEndpointInfo found = runtimeClient.findAgentEndpoint(agentId, endpointId);
 
 // 删除 Endpoint（第 2 个参数是 endpoint UUID）
-client.deleteAgentEndpoint(agentId, endpointId);
+runtimeClient.deleteAgentEndpoint(agentId, endpointId);
 ```
 
 ### 数据面：调用与执行
 
 ```java
 // 调用 Agent
-Map<String, Object> result = client.invokeAgent("my-agent", sessionId, "{\"msg\":\"hello\"}");
+Map<String, Object> result = runtimeClient.invokeAgent("my-agent", sessionId, "{\"msg\":\"hello\"}");
 
 // 调用 Agent（完整参数）
-Map<String, Object> result = client.invokeAgent(
+Map<String, Object> result = runtimeClient.invokeAgent(
     "my-agent", sessionId, payload,
     bearerToken,    // Bearer Token 覆盖（可 null）
     endpoint,       // 自定义 endpoint URL（可 null）
@@ -401,10 +707,10 @@ Map<String, Object> result = client.invokeAgent(
 );
 
 // 执行命令
-Map<String, Object> cmdResult = client.execCommand("my-agent", sessionId, "echo hello");
+Map<String, Object> cmdResult = runtimeClient.execCommand("my-agent", sessionId, "echo hello");
 
 // chunked 模式返回 NDJSON 流，必须使用 raw API 并关闭响应
-try (RequestResult stream = client.execCommandRaw(
+try (RequestResult stream = runtimeClient.execCommandRaw(
         "my-agent", sessionId, List.of("ls", "-la"),
         true, null, null, null, 900)) {
     stream.iterLines().doOnNext(System.out::println).blockLast();
@@ -417,7 +723,7 @@ try (RequestResult stream = client.execCommandRaw(
 
 ```java
 // 上传文件
-Map<String, Object> uploadResult = client.uploadFiles("my-agent", sessionId,
+Map<String, Object> uploadResult = runtimeClient.uploadFiles("my-agent", sessionId,
     List.of(Map.of(
         "path", "/home/user/test.txt",
         "content", "hello world",
@@ -426,7 +732,7 @@ Map<String, Object> uploadResult = client.uploadFiles("my-agent", sessionId,
 );
 
 // 上传文件（完整参数：指定远程路径、权限）
-Map<String, Object> uploadResult = client.uploadFiles(
+Map<String, Object> uploadResult = runtimeClient.uploadFiles(
     "my-agent", sessionId, files,
     "/home/user/",    // 远程目录
     1000,             // file_user_id（可 null）
@@ -436,7 +742,7 @@ Map<String, Object> uploadResult = client.uploadFiles(
 );
 
 // 下载文件
-try (RequestResult downloadResult = client.downloadFiles(
+try (RequestResult downloadResult = runtimeClient.downloadFiles(
         "my-agent", sessionId, "/home/user/test.txt")) {
     if (downloadResult.isStreaming()) {
         downloadResult.iterBytes()
@@ -448,7 +754,7 @@ try (RequestResult downloadResult = client.downloadFiles(
 }
 
 // 下载文件（完整参数：递归下载）
-RequestResult downloadResult = client.downloadFiles(
+RequestResult downloadResult = runtimeClient.downloadFiles(
     "my-agent", sessionId, "/home/user/dir",
     true,              // 递归下载
     null, null, null, 900
@@ -459,35 +765,37 @@ RequestResult downloadResult = client.downloadFiles(
 
 ```java
 // 启动会话
-Map<String, Object> session = client.startSession("my-agent");
+Map<String, Object> session = runtimeClient.startSession("my-agent");
 String sessionId = (String) session.get("session_id");
 
 // 执行操作...
-client.execCommand("my-agent", sessionId, "echo hello");
-client.uploadFiles("my-agent", sessionId, files);
+runtimeClient.execCommand("my-agent", sessionId, "echo hello");
+runtimeClient.uploadFiles("my-agent", sessionId, files);
 
 // 停止会话
-client.stopSession("my-agent", sessionId);
+runtimeClient.stopSession("my-agent", sessionId);
 ```
 
 ### RuntimeClient 完整方法列表
 
-| 平面 | 方法 | 说明 |
+> 存量管理面方法后续不再更新，计划下线。建议改用新方法，请参见[管理面方法调用](#管理面方法调用)。数据面方法的调用方式不变。
+
+| 类别 | 方法 | 说明 |
 |------|------|------|
-| 控制面 | `createAgent(name, description)` | 创建 Agent（返回 `AgentInfo`） |
-| 控制面 | `createAgent(CreateAgentRequest req)` | 创建 Agent（完整参数，用 builder 构造） |
-| 控制面 | `updateAgent(id, UpdateAgentRequest req)` | 更新 Agent（返回 `AgentInfo`） |
-| 控制面 | `createOrUpdateAgent(name, CreateAgentRequest req)` | 创建或更新 Agent |
-| 控制面 | `getAgents(name, offset, limit)` | 列出 Agent（返回 `AgentListResponse`，`.getItems()` 取列表） |
-| 控制面 | `getAgents()` | 列出 Agent（默认分页） |
-| 控制面 | `findAgentByName(name)` | 按名称查找（返回 `AgentInfo`，未找到 null） |
-| 控制面 | `findAgentById(id)` | 按 ID 查找（返回 `AgentInfo`） |
-| 控制面 | `deleteAgentByName(name)` | 按名称删除 |
-| 控制面 | `createAgentEndpoint(agentId, name)` | 创建 Endpoint（返回 `AgentEndpointInfo`，含 UUID） |
-| 控制面 | `createAgentEndpoint(agentId, name, type, config, targetVersionName)` | 创建 Endpoint（完整参数） |
-| 控制面 | `updateAgentEndpoint(agentId, endpointId, config)` | 更新 Endpoint（第 2 参为 endpoint UUID） |
-| 控制面 | `deleteAgentEndpoint(agentId, endpointId)` | 删除 Endpoint（第 2 参为 endpoint UUID） |
-| 控制面 | `findAgentEndpoint(agentId, endpointId)` | 查找 Endpoint（第 2 参为 endpoint UUID） |
+| 存量管理面方法 | `createAgent(name, description)` | 创建 Agent（返回 `AgentInfo`） |
+| 存量管理面方法 | `createAgent(CreateAgentRequest req)` | 创建 Agent（完整参数，用 builder 构造） |
+| 存量管理面方法 | `updateAgent(id, UpdateAgentRequest req)` | 更新 Agent（返回 `AgentInfo`） |
+| 存量管理面方法 | `createOrUpdateAgent(name, CreateAgentRequest req)` | 创建或更新 Agent |
+| 存量管理面方法 | `getAgents(name, offset, limit)` | 列出 Agent（返回 `AgentListResponse`，`.getItems()` 取列表） |
+| 存量管理面方法 | `getAgents()` | 列出 Agent（默认分页） |
+| 存量管理面方法 | `findAgentByName(name)` | 按名称查找（返回 `AgentInfo`，未找到 null） |
+| 存量管理面方法 | `findAgentById(id)` | 按 ID 查找（返回 `AgentInfo`） |
+| 存量管理面方法 | `deleteAgentByName(name)` | 按名称删除 |
+| 存量管理面方法 | `createAgentEndpoint(agentId, name)` | 创建 Endpoint（返回 `AgentEndpointInfo`，含 UUID） |
+| 存量管理面方法 | `createAgentEndpoint(agentId, name, type, config, targetVersionName)` | 创建 Endpoint（完整参数） |
+| 存量管理面方法 | `updateAgentEndpoint(agentId, endpointId, config)` | 更新 Endpoint（第 2 参为 endpoint UUID） |
+| 存量管理面方法 | `deleteAgentEndpoint(agentId, endpointId)` | 删除 Endpoint（第 2 参为 endpoint UUID） |
+| 存量管理面方法 | `findAgentEndpoint(agentId, endpointId)` | 查找 Endpoint（第 2 参为 endpoint UUID） |
 | 数据面 | `invokeAgent(name, sessionId, payload)` | 调用 Agent |
 | 数据面 | `invokeAgent(name, sid, payload, token, endpoint, timeout, userId, customPath)` | 调用 Agent（完整参数） |
 | 数据面 | `execCommand(name, sessionId, command)` | 执行命令 |
@@ -510,18 +818,18 @@ client.stopSession("my-agent", sessionId);
 import com.huaweicloud.agentarts.sdk.service.runtime.LocalRuntimeClient;
 
 // 默认连接 http://localhost:8080
-try (LocalRuntimeClient client = new LocalRuntimeClient()) {
+try (LocalRuntimeClient localRuntimeClient = new LocalRuntimeClient()) {
     // 调用本地 Agent
-    Map<String, Object> result = client.invokeAgent("{\"message\":\"hello\"}");
+    Map<String, Object> result = localRuntimeClient.invokeAgent("{\"message\":\"hello\"}");
 
     // 健康检查
-    Map<String, Object> ping = client.pingAgent();
+    Map<String, Object> ping = localRuntimeClient.pingAgent();
 }
 
 // 自定义端口和主机
-try (LocalRuntimeClient client = new LocalRuntimeClient(3000, "127.0.0.1", 60)) {
+try (LocalRuntimeClient localRuntimeClient = new LocalRuntimeClient(3000, "127.0.0.1", 60)) {
     // 带 session ID 和 Bearer Token 调用
-    Map<String, Object> result = client.invokeAgent(
+    Map<String, Object> result = localRuntimeClient.invokeAgent(
         "{\"message\":\"hello\"}",
         "session-123",     // sessionId（可 null）
         "bearer-token",    // bearerToken（可 null）
@@ -530,7 +838,7 @@ try (LocalRuntimeClient client = new LocalRuntimeClient(3000, "127.0.0.1", 60)) 
     );
 
     // 带 session ID 健康检查
-    Map<String, Object> ping = client.pingAgent("session-123");
+    Map<String, Object> ping = localRuntimeClient.pingAgent("session-123");
 }
 ```
 

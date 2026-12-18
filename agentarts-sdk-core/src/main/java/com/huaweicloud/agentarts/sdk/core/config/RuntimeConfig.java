@@ -2,6 +2,7 @@ package com.huaweicloud.agentarts.sdk.core.config;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.huaweicloud.agentarts.sdk.core.util.HostArch;
 
 import java.util.Map;
 
@@ -20,7 +21,7 @@ public class RuntimeConfig {
     private String agentGatewayId;
 
     @JsonProperty("arch")
-    private String arch = "arm64";
+    private String arch = HostArch.detectArch();
 
     @JsonProperty("execution_agency_name")
     private String executionAgencyName;

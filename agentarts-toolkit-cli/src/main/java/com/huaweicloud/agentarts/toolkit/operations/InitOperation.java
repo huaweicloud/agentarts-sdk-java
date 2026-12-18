@@ -1,6 +1,7 @@
 package com.huaweicloud.agentarts.toolkit.operations;
 
 import com.huaweicloud.agentarts.sdk.core.Constants;
+import com.huaweicloud.agentarts.sdk.core.util.HostArch;
 import com.huaweicloud.agentarts.toolkit.template.TemplateManager;
 
 import java.io.IOException;
@@ -79,7 +80,9 @@ public final class InitOperation {
                     "basic/config.yaml.tpl", staging.resolve(".agentarts_config.yaml"),
                     "name", name, "region", region,
                     "swr_org", actualSwrOrg,
-                    "swr_repo", actualSwrRepo);
+                    "swr_repo", actualSwrRepo,
+                    "arch", HostArch.detectArch(),
+                    "platform", HostArch.detectPlatform());
             TemplateManager.renderToFile(
                     "docker/Dockerfile.tpl", staging.resolve("Dockerfile"),
                     "name", name);

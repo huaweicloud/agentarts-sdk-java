@@ -9,7 +9,7 @@ import com.huaweicloud.sdk.core.HcClient;
  * <p>The generated client keeps {@code hcClient} protected, so callers cannot reach the raw
  * {@code syncInvokeHttp(request, reqDef)} entry point. That entry point is needed for the temporary
  * response supplements (see
- * {@link com.huaweicloud.agentarts.sdk.controlplane.supplement.ListCoreRuntimesMeta}),
+ * {@link com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreSpaceBodyMeta}),
  * whose response type is not the one pinned by {@code AgentArtsMeta}.</p>
  *
  * <p>This subclass adds no state and creates no client of its own: it is instantiated by the very

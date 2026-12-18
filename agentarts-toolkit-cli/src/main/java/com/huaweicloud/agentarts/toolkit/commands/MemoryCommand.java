@@ -36,9 +36,10 @@ import java.util.UUID;
  * the shared upstream HcClient, and prints the result as JSON to stdout when {@code --output json} is
  * set. API-key creation and deletion call the generated {@code AgentArtsClient} invokers directly via
  * {@code ControlPlaneClient.invoke(String, SyncInvoker)}. Space show/create/update bind the
- * minimal typed supplements ({@link CoreSpaceResponseEx}/{@link CoreSpaceEx}) because the generated
- * space definitions declare no {@code body} response field (the flat wire never reaches
- * {@code getBody()}); the payload is read via {@code getBody()} and converted into the same
+ * minimal typed supplements ({@link CoreSpaceResponseEx}/{@link CoreSpaceEx}): the generated space
+ * definitions declare no {@code body} response field and the generated responses bind the flat wire
+ * only into typed sub-models that drop the explicit wire nulls the CLI renders. The lossless
+ * payload is read via {@code getBody()} and converted into the same
  * {@code SpaceInfo}/{@code SpaceListResponse} DTOs the legacy {@code MemoryClient} rendered, so stdout
  * is unchanged. Space list calls the generated {@code listCoreSpacesInvoker} directly since 3.1.226
  * declares {@code message_ttl_hours} on {@code CoreSpaceSummary}. Data-plane operations

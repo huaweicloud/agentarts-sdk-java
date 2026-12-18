@@ -12,12 +12,13 @@ import java.util.Map;
  * <p>Upstream gaps (verified against the live service):</p>
  * <ol>
  *   <li>{@code AgentArtsMeta.genForShowCoreSpace()/genForCreateCoreSpace()/genForUpdateCoreSpace()}
- *       declare no {@code body} response field, so {@code HcClient} binds the whole flat wire into
- *       the generated response class, which only declares {@code body} — {@code getBody()} comes
- *       back null and the entire payload is lost. (The Python SDK's deserializer has a flat-to-body
+ *       declare no {@code body} response field. Up to 3.1.226 the generated responses only declared
+ *       {@code body}, so {@code getBody()} came back null and the entire payload was lost. Since
+ *       3.1.227 the generated responses bind the flat wire themselves, but only into the typed
+ *       sub-models of the next point. (The Python SDK's deserializer has a flat-to-body
  *       fallback; the Java one only applies it when the definition declares a {@code body} response
  *       field, which {@link CoreSpaceBodyMeta} supplies.)</li>
- *   <li>The generated {@code CoreSpace} types {@code memory_strategies_builtin}/{@code customized},
+ *   <li>The generated space responses type {@code memory_strategies_builtin}/{@code customized},
  *       {@code public_access}/{@code private_access} and {@code api_key} as fixed models. The CLI
  *       renders those sub-objects as maps, and the service sends explicit nulls inside them
  *       (e.g. {@code steps[].isolation_level:null}); the generated {@code NON_NULL} serialization
@@ -31,8 +32,8 @@ import java.util.Map;
  * The control-plane module cannot depend on the memory module, hence the mirror. Scalars stay
  * strings (ids, status, timestamps) so no wire text is normalized.</p>
  *
- * <p>DELETE THIS CLASS once upstream declares the {@code body} response field and carries the
- * free-form sub-objects losslessly; then bind the generated {@code CoreSpace} directly.</p>
+ * <p>DELETE THIS CLASS once the generated space responses carry the
+ * free-form sub-objects losslessly; then bind the generated response directly.</p>
  */
 public class CoreSpaceEx {
 

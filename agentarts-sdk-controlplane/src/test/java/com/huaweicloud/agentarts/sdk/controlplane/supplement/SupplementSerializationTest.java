@@ -1,8 +1,6 @@
 package com.huaweicloud.agentarts.sdk.controlplane.supplement;
 
-import com.fasterxml.jackson.annotation.JsonProperty;
 import com.huaweicloud.sdk.agentarts.v1.AgentArtsMeta;
-import com.huaweicloud.sdk.agentarts.v1.model.CoreRunAgentRuntime;
 import com.huaweicloud.sdk.agentarts.v1.model.CoreRunAgentRuntimeBasic;
 import com.huaweicloud.sdk.agentarts.v1.model.CoreRunApiKey;
 import com.huaweicloud.sdk.agentarts.v1.model.CoreRunAuthorizerConfiguration;
@@ -17,18 +15,13 @@ import com.huaweicloud.sdk.agentarts.v1.model.CoreRunVpcConfig;
 import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreRuntimeRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreRuntimeRequestBody;
 import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreRuntimeResponse;
-import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimesRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimesResponse;
 import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreRuntimeRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreRuntimeResponse;
-import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreRunInvokeConfig;
-import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreRuntimeRequest;
-import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreRuntimeRequestBody;
+import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreSpaceResponse;
 import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreRuntimeResponse;
-import com.huaweicloud.sdk.core.exception.SdkException;
 import com.huaweicloud.sdk.core.http.Field;
 import com.huaweicloud.sdk.core.http.FieldExistence;
-import com.huaweicloud.sdk.core.http.HttpMethod;
 import com.huaweicloud.sdk.core.http.HttpRequestDef;
 import com.huaweicloud.sdk.core.http.LocationType;
 import com.huaweicloud.sdk.core.utils.JsonUtils;
@@ -45,7 +38,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -145,12 +137,13 @@ class SupplementSerializationTest {
         assertFalse(JsonUtils.toJSON(new CoreRunInvokeConfigEx()).contains("url_match_type"));
     }
 
-    // -------------------------------------------- show runtime access endpoint (U6 keeps the supplement)
+    // -------------------------------------------- show runtime access endpoint (still a supplement)
 
     @Test
     void generatedShowResponseBindsTopLevelAccessEndpoint() {
-        // Upstream 3.1.226 declares the top-level field; the minimal response still exists only
-        // because workload_identity_urn is typed UUID (U6), not because the field is missing.
+        // Upstream declares the top-level field, and since 3.1.227 the whole generated response binds
+        // (workload_identity_urn is a String). The minimal response still exists only because the
+        // nested version_detail.invoke_config.access_endpoint is not declared upstream.
         String json = "{\"id\":\"12345678-1234-1234-1234-123456789012\",\"name\":\"demo-agent\","
                 + "\"access_endpoint\":\"demo-agent.agentarts.cn-southwest-2.myhuaweicloud.com\","
                 + "\"version_detail\":{\"version\":\"v1\",\"invoke_config\":{\"port\":8080,"
@@ -160,6 +153,21 @@ class SupplementSerializationTest {
 
         assertEquals("demo-agent.agentarts.cn-southwest-2.myhuaweicloud.com", generated.getAccessEndpoint());
         assertNotNull(generated.getVersionDetail());
+    }
+
+    @Test
+    void generatedInvokeConfigRespStillLacksAccessEndpoint() {
+        // Negative control: the service has been observed returning the endpoint at
+        // version_detail.invoke_config.access_endpoint, which the generated nested model does not
+        // declare, so a nested-only wire is lost by the generated response.
+        ShowCoreRuntimeResponse generated = JsonUtils.toObject(
+                "{\"id\":\"12345678-1234-1234-1234-123456789012\","
+                        + "\"version_detail\":{\"invoke_config\":{\"access_endpoint\":\"nested.example.com\"}}}",
+                ShowCoreRuntimeResponse.class);
+
+        assertNull(generated.getAccessEndpoint());
+        assertFalse(JsonUtils.toJSON(generated).contains("nested.example.com"),
+                "upstream gap closed? delete CoreRuntimeAccessEndpointMeta/CoreRuntimeAccessEndpointResponse");
     }
 
     @Test
@@ -375,13 +383,15 @@ class SupplementSerializationTest {
         assertFalse(json.contains("vpc_id"), json);
     }
 
-    // ---------------------------------------------------------------- workload_identity_urn (Problem C / U6)
+    // ------------------------------------------ workload_identity_urn (upstream fixed in 3.1.227)
 
     private static final String WORKLOAD_URN =
             "agentIdentity:cn-southwest-2:6cb708a465b6475ab8157e844e5b4e7f:workloadIdentity:"
                     + "workloadIdentityDirectory/default/agent-my-agent";
 
-    private static final String ITEM_JSON = "{\"id\":\"12345678-1234-1234-1234-123456789012\","
+    private static final String UUID_TEXT = "12345678-1234-1234-1234-123456789012";
+
+    private static final String ITEM_JSON = "{\"id\":\"" + UUID_TEXT + "\","
             + "\"name\":\"my-agent\",\"description\":\"demo\",\"latest_version\":\"v1\","
             + "\"created_at\":\"2026-12-10T10:00:00+08:00\","
             + "\"agent_gateway_id\":\"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\","
@@ -391,16 +401,38 @@ class SupplementSerializationTest {
 
     private static final String LIST_JSON = "{\"total\":1,\"items\":[" + ITEM_JSON + "]}";
 
-    @Test
-    void listSupplementReadsUrnAsString() {
-        ListCoreRuntimesResponseEx response = JsonUtils.toObject(LIST_JSON, ListCoreRuntimesResponseEx.class);
+    /**
+     * The flat payload the service returns after a successful create/update/show: the fields the
+     * generated responses declare directly on themselves (no {@code body} wrapper).
+     */
+    private static final String RUNTIME_JSON = "{\"id\":\"" + UUID_TEXT + "\","
+            + "\"name\":\"my-agent\",\"description\":\"demo\",\"latest_version\":\"v1\","
+            + "\"created_at\":\"2026-12-10T10:00:00+08:00\","
+            + "\"agent_gateway_id\":\"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\","
+            + "\"updated_at\":\"2026-12-10T11:00:00+08:00\","
+            + "\"workload_identity_urn\":\"" + WORKLOAD_URN + "\","
+            + "\"tags\":[{\"key\":\"env\",\"value\":\"test\"}],\"arch\":\"arm64\","
+            + "\"version_detail\":{\"version\":\"v1\",\"invoke_config\":{\"port\":8080,"
+            + "\"protocol\":\"HTTP\"}}}";
 
-        assertNotNull(response);
-        assertEquals(1, response.getTotal());
+    /**
+     * Regression guard for the deleted U6 supplements ({@code CoreRunAgentRuntimeBasicEx},
+     * {@code CoreRunAgentRuntimeEx}, {@code CreateCoreRuntimeResponseEx},
+     * {@code UpdateCoreRuntimeResponseEx}, {@code ListCoreRuntimesResponseEx} and their custom
+     * {@code HttpRequestDef}s): up to 3.1.226 the generated models typed
+     * {@code workload_identity_urn} as {@code UUID} and threw on the URN the service returns. 3.1.227
+     * types it as a {@code String}, so the generated list and the generated create/update responses
+     * bind the real payload.
+     */
+    @Test
+    void generatedListReadsTheWorkloadIdentityUrnAsString() {
+        ListCoreRuntimesResponse response = JsonUtils.toObject(LIST_JSON, ListCoreRuntimesResponse.class);
+
+        assertEquals(Integer.valueOf(1), response.getTotal());
         assertEquals(1, response.getItems().size());
-        CoreRunAgentRuntimeBasicEx item = response.getItems().get(0);
+        CoreRunAgentRuntimeBasic item = response.getItems().get(0);
         assertEquals(WORKLOAD_URN, item.getWorkloadIdentityUrn());
-        assertEquals(UUID.fromString("12345678-1234-1234-1234-123456789012"), item.getId());
+        assertEquals(UUID.fromString(UUID_TEXT), item.getId());
         assertEquals("my-agent", item.getName());
         assertEquals("demo", item.getDescription());
         assertEquals("v1", item.getLatestVersion());
@@ -413,204 +445,34 @@ class SupplementSerializationTest {
     }
 
     @Test
-    void generatedItemStillFailsOnUrn() {
-        // Negative control: the generated UUID-typed field cannot parse the URN the service
-        // returns, which is why every generated listCoreRuntimes call fails today.
-        assertThrows(SdkException.class, () -> JsonUtils.toObject(ITEM_JSON, CoreRunAgentRuntimeBasic.class));
-        assertThrows(SdkException.class, () -> JsonUtils.toObject(LIST_JSON, ListCoreRuntimesResponse.class));
-    }
+    void generatedCreateAndUpdateResponsesReadTheWorkloadIdentityUrnAsString() {
+        CreateCoreRuntimeResponse created = JsonUtils.toObject(RUNTIME_JSON, CreateCoreRuntimeResponse.class);
+        UpdateCoreRuntimeResponse updated = JsonUtils.toObject(RUNTIME_JSON, UpdateCoreRuntimeResponse.class);
+        ShowCoreRuntimeResponse shown = JsonUtils.toObject(RUNTIME_JSON, ShowCoreRuntimeResponse.class);
 
-    @Test
-    void supplementListRequestDefMirrorsGeneratedListCoreRuntimes() {
-        HttpRequestDef<ListCoreRuntimesRequest, ListCoreRuntimesResponse> generated =
-                AgentArtsMeta.listCoreRuntimes;
-        HttpRequestDef<ListCoreRuntimesRequest, ListCoreRuntimesResponseEx> supplement =
-                ListCoreRuntimesMeta.listCoreRuntimes;
-
-        assertEquals(generated.getMethod(), supplement.getMethod());
-        assertEquals(HttpMethod.GET, supplement.getMethod());
-        assertEquals(generated.getUri(), supplement.getUri());
-        assertEquals("/v1/core/runtimes", supplement.getUri());
-        assertEquals(generated.getName(), supplement.getName());
-        assertEquals(generated.getContentType(), supplement.getContentType());
-        assertEquals(generated.getRequestType(), supplement.getRequestType());
-        assertEquals(ListCoreRuntimesResponseEx.class, supplement.getResponseType());
-
-        assertEquals(generated.getRequestFields().size(), supplement.getRequestFields().size());
-        for (String field : new String[] {"runtime_ids", "name", "offset", "limit",
-                "tag_key_exists", "tag_key_matches", "tag_value_matches", "tag_match_policy", "match_type"}) {
-            assertEquals(LocationType.Query, supplement.getRequestField(field).getLocation(), field);
-            assertEquals(FieldExistence.NULL_IGNORE, supplement.getRequestField(field).getExistence(), field);
+        for (String urn : new String[] {created.getWorkloadIdentityUrn(), updated.getWorkloadIdentityUrn(),
+                shown.getWorkloadIdentityUrn()}) {
+            assertEquals(WORKLOAD_URN, urn);
         }
+        assertEquals(UUID.fromString(UUID_TEXT), created.getId());
+        assertEquals(UUID.fromString(UUID_TEXT), updated.getId());
+        assertEquals(UUID.fromString(UUID_TEXT), shown.getId());
+        assertEquals("my-agent", created.getName());
+        assertEquals("demo", created.getDescription());
+        assertEquals("v1", created.getLatestVersion());
+        assertNotNull(created.getCreatedAt());
+        assertNotNull(created.getUpdatedAt());
+        assertEquals(UUID.fromString("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"), created.getAgentGatewayId());
+        assertEquals(CreateCoreRuntimeResponse.ArchEnum.ARM64, created.getArch());
+        assertEquals(1, created.getTags().size());
+        assertEquals("env", created.getTags().get(0).getKey());
+        // version_detail is the generated nested type, bound as-is.
+        assertNotNull(created.getVersionDetail());
+        assertEquals("v1", created.getVersionDetail().getVersion());
+        assertEquals(Integer.valueOf(8080), created.getVersionDetail().getInvokeConfig().getPort());
     }
 
-    // ------------------------------------------------- create/update workload_identity_urn (U6)
-
-    /**
-     * The flat payload the service returns after a successful create/update: the same 11 fields the
-     * generated responses declare directly on themselves (no {@code body} wrapper), with
-     * {@code version_detail} included.
-     */
-    private static final String RUNTIME_JSON = "{\"id\":\"12345678-1234-1234-1234-123456789012\","
-            + "\"name\":\"my-agent\",\"description\":\"demo\",\"latest_version\":\"v1\","
-            + "\"created_at\":\"2026-12-10T10:00:00+08:00\","
-            + "\"agent_gateway_id\":\"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\","
-            + "\"updated_at\":\"2026-12-10T11:00:00+08:00\","
-            + "\"workload_identity_urn\":\"" + WORKLOAD_URN + "\","
-            + "\"tags\":[{\"key\":\"env\",\"value\":\"test\"}],\"arch\":\"arm64\","
-            + "\"version_detail\":{\"version\":\"v1\",\"invoke_config\":{\"port\":8080,"
-            + "\"protocol\":\"HTTP\"}}}";
-
-    @Test
-    void createSupplementReadsUrnAsString() {
-        assertRuntimePayload(JsonUtils.toObject(RUNTIME_JSON, CreateCoreRuntimeResponseEx.class));
-    }
-
-    @Test
-    void updateSupplementReadsUrnAsString() {
-        assertRuntimePayload(JsonUtils.toObject(RUNTIME_JSON, UpdateCoreRuntimeResponseEx.class));
-    }
-
-    /** Both response supplements carry the same flat mirror, so one assertion set covers both. */
-    private static void assertRuntimePayload(CoreRunAgentRuntimeEx response) {
-        assertNotNull(response);
-        assertEquals(WORKLOAD_URN, response.getWorkloadIdentityUrn());
-        assertEquals(UUID.fromString("12345678-1234-1234-1234-123456789012"), response.getId());
-        assertEquals("my-agent", response.getName());
-        assertEquals("demo", response.getDescription());
-        assertEquals("v1", response.getLatestVersion());
-        assertNotNull(response.getCreatedAt());
-        assertNotNull(response.getUpdatedAt());
-        assertEquals(UUID.fromString("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"), response.getAgentGatewayId());
-        assertEquals(CoreRunAgentRuntime.ArchEnum.ARM64, response.getArch());
-        assertEquals(1, response.getTags().size());
-        assertEquals("env", response.getTags().get(0).getKey());
-        // version_detail reuses the generated type unchanged.
-        assertNotNull(response.getVersionDetail());
-        assertEquals("v1", response.getVersionDetail().getVersion());
-        assertEquals(Integer.valueOf(8080), response.getVersionDetail().getInvokeConfig().getPort());
-    }
-
-    @Test
-    void generatedCreateAndUpdateResponsesStillFailOnUrn() {
-        // Negative control: this is the payload the service returned after the runtime was created
-        // successfully. The generated UUID-typed field cannot parse the URN, which is why deploy
-        // exited 1 even though the runtime existed server-side.
-        assertThrows(SdkException.class, () -> JsonUtils.toObject(RUNTIME_JSON, CreateCoreRuntimeResponse.class));
-        assertThrows(SdkException.class, () -> JsonUtils.toObject(RUNTIME_JSON, UpdateCoreRuntimeResponse.class));
-    }
-
-    @Test
-    void generatedResponsesParseTheSamePayloadOnceTheUrnIsRemoved() {
-        // Isolates the root cause: nothing else in the payload is at fault, only workload_identity_urn.
-        String withoutUrn = RUNTIME_JSON.replace("\"workload_identity_urn\":\"" + WORKLOAD_URN + "\",", "");
-        assertFalse(withoutUrn.contains("workload_identity_urn"), withoutUrn);
-
-        assertEquals(UUID.fromString("12345678-1234-1234-1234-123456789012"),
-                JsonUtils.toObject(withoutUrn, CreateCoreRuntimeResponse.class).getId());
-        assertEquals(UUID.fromString("12345678-1234-1234-1234-123456789012"),
-                JsonUtils.toObject(withoutUrn, UpdateCoreRuntimeResponse.class).getId());
-    }
-
-    @Test
-    void runtimeMirrorDeclaresTheSameTwelveFieldsAsTheGeneratedResponses() {
-        List<String> generatedCreate = jsonPropertyNames(CreateCoreRuntimeResponse.class);
-
-        assertEquals(generatedCreate, jsonPropertyNames(UpdateCoreRuntimeResponse.class));
-        assertEquals(generatedCreate, jsonPropertyNames(CoreRunAgentRuntimeEx.class));
-        assertEquals(12, generatedCreate.size());
-        // The generated responses are flat, so there is no "body" wrapper to mirror.
-        assertFalse(generatedCreate.contains("body"), generatedCreate.toString());
-    }
-
-    @Test
-    void runtimeMirrorRetypesOnlyWorkloadIdentityUrn() {
-        for (String name : jsonPropertyNames(CreateCoreRuntimeResponse.class)) {
-            java.lang.reflect.Field generated = jsonField(CreateCoreRuntimeResponse.class, name);
-            java.lang.reflect.Field mirror = jsonField(CoreRunAgentRuntimeEx.class, name);
-            if ("workload_identity_urn".equals(name)) {
-                assertEquals(UUID.class, generated.getType(), name);
-                assertEquals(String.class, mirror.getType(), name);
-            } else if ("arch".equals(name)) {
-                // Each generated class declares its own structurally identical ArchEnum; the mirror
-                // reuses one of them instead of re-declaring it.
-                assertEquals("ArchEnum", generated.getType().getSimpleName(), name);
-                assertEquals(CoreRunAgentRuntime.ArchEnum.class, mirror.getType(), name);
-            } else if ("status".equals(name)) {
-                assertEquals("StatusEnum", generated.getType().getSimpleName(), name);
-                assertEquals(CoreRunAgentRuntime.StatusEnum.class, mirror.getType(), name);
-            } else {
-                assertEquals(generated.getGenericType(), mirror.getGenericType(), name);
-            }
-        }
-    }
-
-    private static List<String> jsonPropertyNames(Class<?> type) {
-        List<String> names = new ArrayList<>();
-        for (java.lang.reflect.Field field : type.getDeclaredFields()) {
-            JsonProperty property = field.getAnnotation(JsonProperty.class);
-            if (property != null) {
-                names.add(property.value());
-            }
-        }
-        names.sort(String::compareTo);
-        return names;
-    }
-
-    private static java.lang.reflect.Field jsonField(Class<?> type, String jsonName) {
-        for (java.lang.reflect.Field field : type.getDeclaredFields()) {
-            JsonProperty property = field.getAnnotation(JsonProperty.class);
-            if (property != null && jsonName.equals(property.value())) {
-                return field;
-            }
-        }
-        throw new AssertionError("no @JsonProperty(\"" + jsonName + "\") on " + type.getSimpleName());
-    }
-
-    // ---------------------------------------------------------------- create/update definition parity
-
-    @Test
-    void supplementCreateRequestDefMirrorsGeneratedCreateCoreRuntime() {
-        HttpRequestDef<CreateCoreRuntimeRequest, CreateCoreRuntimeResponse> generated =
-                AgentArtsMeta.createCoreRuntime;
-        HttpRequestDef<CreateCoreRuntimeRequest, CreateCoreRuntimeResponseEx> supplement =
-                CreateCoreRuntimeMeta.createCoreRuntime;
-
-        assertRequestDefMirrors(generated, supplement);
-        assertEquals(HttpMethod.POST, supplement.getMethod());
-        assertEquals("/v1/core/runtimes", supplement.getUri());
-        assertEquals("CreateCoreRuntime", supplement.getName());
-        assertEquals(CreateCoreRuntimeResponseEx.class, supplement.getResponseType());
-
-        assertEquals(1, supplement.getRequestFields().size());
-        assertEquals(LocationType.Body, supplement.getRequestField("body").getLocation());
-        assertEquals(FieldExistence.NON_NULL_NON_EMPTY, supplement.getRequestField("body").getExistence());
-        assertEquals(CreateCoreRuntimeRequestBody.class, supplement.getRequestField("body").getFieldType());
-    }
-
-    @Test
-    void supplementUpdateRequestDefMirrorsGeneratedUpdateCoreRuntime() {
-        HttpRequestDef<UpdateCoreRuntimeRequest, UpdateCoreRuntimeResponse> generated =
-                AgentArtsMeta.updateCoreRuntime;
-        HttpRequestDef<UpdateCoreRuntimeRequest, UpdateCoreRuntimeResponseEx> supplement =
-                UpdateCoreRuntimeMeta.updateCoreRuntime;
-
-        assertRequestDefMirrors(generated, supplement);
-        assertEquals(HttpMethod.PUT, supplement.getMethod());
-        assertEquals("/v1/core/runtimes/{runtime_id}", supplement.getUri());
-        assertEquals("UpdateCoreRuntime", supplement.getName());
-        assertEquals(UpdateCoreRuntimeResponseEx.class, supplement.getResponseType());
-
-        assertEquals(2, supplement.getRequestFields().size());
-        assertEquals(LocationType.Path, supplement.getRequestField("runtime_id").getLocation());
-        assertEquals(FieldExistence.NON_NULL_NON_EMPTY,
-                supplement.getRequestField("runtime_id").getExistence());
-        assertEquals(UUID.class, supplement.getRequestField("runtime_id").getFieldType());
-        assertEquals(LocationType.Body, supplement.getRequestField("body").getLocation());
-        assertEquals(FieldExistence.NON_NULL_NON_EMPTY, supplement.getRequestField("body").getExistence());
-        assertEquals(UpdateCoreRuntimeRequestBody.class, supplement.getRequestField("body").getFieldType());
-    }
-
+    // ---------------------------------------------------------------- request definition parity
     /**
      * Field-by-field parity against the real generated definition: same count, same order, and for
      * every field the same name, {@code LocationType}, {@code FieldExistence}, field type and inner
@@ -637,39 +499,6 @@ class SupplementSerializationTest {
             // Reachable by name too, not just by position.
             assertEquals(expected.getName(), supplement.getRequestField(expected.getName()).getName());
         }
-    }
-
-    @Test
-    void supplementCreateDefReadsAndWritesTheGeneratedRequestBody() {
-        // Metadata parity is not enough: the marshaller must actually bind the generated request.
-        CreateCoreRuntimeRequestBody body = new CreateCoreRuntimeRequestBody().withName("my-agent");
-        CreateCoreRuntimeRequest request = new CreateCoreRuntimeRequest().withBody(body);
-        Field<CreateCoreRuntimeRequest, ?> field = CreateCoreRuntimeMeta.createCoreRuntime.getRequestField("body");
-
-        assertSame(body, field.readValue(request).orElse(null));
-
-        CreateCoreRuntimeRequest written = new CreateCoreRuntimeRequest();
-        field.writeValueSafe(written, body, CreateCoreRuntimeRequestBody.class);
-        assertSame(body, written.getBody());
-    }
-
-    @Test
-    void supplementUpdateDefBindsPathIdAndBody() {
-        UUID runtimeId = UUID.randomUUID();
-        UpdateCoreRuntimeRequestBody body = new UpdateCoreRuntimeRequestBody().withDescription("updated");
-        UpdateCoreRuntimeRequest request = new UpdateCoreRuntimeRequest().withRuntimeId(runtimeId).withBody(body);
-
-        Field<UpdateCoreRuntimeRequest, ?> path = UpdateCoreRuntimeMeta.updateCoreRuntime.getRequestField("runtime_id");
-        assertSame(runtimeId, path.readValue(request).orElse(null));
-
-        Field<UpdateCoreRuntimeRequest, ?> bodyField = UpdateCoreRuntimeMeta.updateCoreRuntime.getRequestField("body");
-        assertSame(body, bodyField.readValue(request).orElse(null));
-
-        UpdateCoreRuntimeRequest written = new UpdateCoreRuntimeRequest();
-        path.writeValueSafe(written, runtimeId, UUID.class);
-        bodyField.writeValueSafe(written, body, UpdateCoreRuntimeRequestBody.class);
-        assertEquals(runtimeId, written.getRuntimeId());
-        assertSame(body, written.getBody());
     }
 
     // ---------------------------------------------------------------- space body supplement
@@ -718,12 +547,21 @@ class SupplementSerializationTest {
     }
 
     @Test
-    void generatedSpaceResponseBindsNothingFromTheFlatWire() {
-        // Negative control: the generated definitions declare no "body" response field, so the flat
-        // wire never reaches getBody() — this is the gap CoreSpaceBodyMeta supplies.
-        com.huaweicloud.sdk.agentarts.v1.model.ShowCoreSpaceResponse generated =
-                JsonUtils.toObject(SPACE_WIRE, com.huaweicloud.sdk.agentarts.v1.model.ShowCoreSpaceResponse.class);
-        assertNull(generated.getBody(), "upstream gap closed? delete CoreSpaceBodyMeta");
+    void generatedSpaceResponseBindsTheFlatWireButDropsNestedNulls() {
+        // 3.1.227 declares the flat space fields on the generated response itself (no body wrapper),
+        // but the definition still declares no "body" response field and the bound sub-objects are
+        // typed models that drop the explicit wire nulls. This is the gap CoreSpaceBodyMeta /
+        // CoreSpaceResponseEx / CoreSpaceEx still fill.
+        assertFalse(AgentArtsMeta.showCoreSpace.hasResponseField("body"));
+
+        ShowCoreSpaceResponse generated = JsonUtils.toObject(SPACE_WIRE, ShowCoreSpaceResponse.class);
+
+        assertEquals(UUID.fromString("ff368977-4344-4b66-9017-738843f5dbdd"), generated.getId());
+        assertEquals(Integer.valueOf(2160), generated.getMessageTtlHours());
+        String json = JsonUtils.toJSON(generated);
+        assertFalse(json.contains("\"isolation_level\":null"),
+                "upstream gap closed? revisit CoreSpaceBodyMeta / CoreSpaceResponseEx / CoreSpaceEx");
+        assertFalse(json.contains("\"step_type\":null"), json);
     }
 
     @Test

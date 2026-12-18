@@ -18,22 +18,24 @@ import java.util.UUID;
  * {@code body} response field upstream omits.
  *
  * <p>Upstream gap (verified against the live service): {@code ShowCoreSpace}, {@code CreateCoreSpace}
- * and {@code UpdateCoreSpace} return the space payload <em>flat</em>, but the generated responses
- * only declare a {@code body} property and {@code AgentArtsMeta} declares no {@code body} response
- * field. {@code HcClient.processTextBasedType} therefore binds the flat wire into the response class
- * by key name, finds no match, and {@code getBody()} is null — the whole payload is lost. Declaring
- * {@code withResponseField("body", LocationType.Body, ...)} switches {@code HcClient} onto its
- * whole-body path ({@code responseToObject}), binding the flat payload into {@link CoreSpaceEx} and
- * writing it to {@link CoreSpaceResponseEx#setBody}. This is the same mechanism the generated
- * {@code AgentArtsMeta} uses for {@code ListOpsDatasetSchemas} et al.</p>
+ * and {@code UpdateCoreSpace} return the space payload <em>flat</em>, and {@code AgentArtsMeta}
+ * declares no {@code body} response field for them. Up to 3.1.226 the generated responses only
+ * declared a {@code body} property, so the flat wire never reached {@code getBody()}. Since 3.1.227
+ * the generated responses declare the flat fields themselves, but their sub-objects are typed models
+ * whose {@code NON_NULL} fields drop the explicit wire nulls and unknown keys the CLI renders,
+ * changing stdout (asserted by {@code SupplementSerializationTest}). Declaring
+ * {@code withResponseField("body", LocationType.Body, ...)} keeps {@code HcClient} on its
+ * whole-body path ({@code responseToObject}), binding the flat payload losslessly into
+ * {@link CoreSpaceEx} and writing it to {@link CoreSpaceResponseEx#setBody}. This is the same
+ * mechanism the generated {@code AgentArtsMeta} uses for {@code ListOpsDatasetSchemas} et al.</p>
  *
  * <p>The request fields mirror the generated definitions exactly (asserted by
  * {@code SupplementSerializationTest}); only the response binding is supplemented. Executed by
  * {@code ControlPlaneClient.invoke(request, meta)} on the shared HcClient — same credentials,
  * endpoint and connection pool, no second client.</p>
  *
- * <p>DELETE THESE DEFINITIONS and call the generated space methods once upstream declares the
- * {@code body} response field.</p>
+ * <p>DELETE THESE DEFINITIONS and call the generated space methods once the generated responses
+ * carry the free-form sub-objects losslessly.</p>
  */
 public final class CoreSpaceBodyMeta {
 

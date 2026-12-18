@@ -9,12 +9,14 @@ import com.huaweicloud.sdk.core.SdkResponse;
  * TEMPORARY SUPPLEMENT — {@code ShowCoreRuntime} response field
  * {@code version_detail.invoke_config.access_endpoint}.
  *
- * <p>Upstream 3.1.226 declares {@code access_endpoint} on {@code ShowCoreRuntimeResponse}, but
- * that class still types {@code workload_identity_urn} as {@code UUID} while the service returns a
- * URN string (U6), so binding the full generated response fails for any runtime that has one.
- * This minimal model declares only {@code access_endpoint} (top level, per the 3.1.226 spec) plus
- * the {@code version_detail.invoke_config.access_endpoint} path observed on the wire; every other
- * property is ignored by the upstream mapper ({@code FAIL_ON_UNKNOWN_PROPERTIES=false}).</p>
+ * <p>Upstream 3.1.227 declares {@code access_endpoint} on {@code ShowCoreRuntimeResponse} and now
+ * types {@code workload_identity_urn} as a {@code String}, so the generated show response
+ * deserializes. Its nested {@code version_detail.invoke_config} is still bound to the generated
+ * {@code CoreRunInvokeConfigResp}, which does not declare {@code access_endpoint} — the location the
+ * service has been observed returning. This minimal model declares {@code access_endpoint} (top
+ * level, per the upstream spec) plus the {@code version_detail.invoke_config.access_endpoint} path
+ * observed on the wire; every other property is ignored by the upstream mapper
+ * ({@code FAIL_ON_UNKNOWN_PROPERTIES=false}).</p>
  *
  * <p>This still goes through {@code ControlPlaneClient}: unlike the request side, a response subclass
  * would never be instantiated because {@code AgentArtsMeta} pins the response type. So this model is
@@ -23,8 +25,9 @@ import com.huaweicloud.sdk.core.SdkResponse;
  * connection pool the generated client uses, no second client.</p>
  *
  * <p>DELETE THIS CLASS (and {@link CoreRuntimeAccessEndpointMeta}) and call the generated
- * {@code AgentArtsClient.showCoreRuntime} once upstream types {@code workload_identity_urn} as a
- * string.</p>
+ * {@code AgentArtsClient.showCoreRuntime} once upstream declares {@code access_endpoint} on
+ * {@code CoreRunInvokeConfigResp}, or once a live check confirms the service always returns the
+ * top-level field.</p>
  */
 public class CoreRuntimeAccessEndpointResponse extends SdkResponse {
 
@@ -32,7 +35,7 @@ public class CoreRuntimeAccessEndpointResponse extends SdkResponse {
     @JsonProperty(value = "version_detail")
     private VersionDetail versionDetail;
 
-    /** Declared by upstream 3.1.226 on the show response itself. */
+    /** Declared by upstream on the show response itself (since 3.1.226). */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     @JsonProperty(value = "access_endpoint")
     private String accessEndpoint;
@@ -55,7 +58,7 @@ public class CoreRuntimeAccessEndpointResponse extends SdkResponse {
     }
 
     /**
-     * Null-safe walk: prefer the top-level {@code access_endpoint} (the documented 3.1.226 field),
+     * Null-safe walk: prefer the top-level {@code access_endpoint} (the documented upstream field),
      * fall back to {@code version_detail.invoke_config.access_endpoint} observed on the wire.
      */
     @JsonIgnore

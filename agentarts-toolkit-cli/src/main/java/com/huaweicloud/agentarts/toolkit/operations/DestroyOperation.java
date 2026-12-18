@@ -1,14 +1,13 @@
 package com.huaweicloud.agentarts.toolkit.operations;
 
 import com.huaweicloud.agentarts.sdk.controlplane.ControlPlaneClient;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreRunAgentRuntimeBasicEx;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.ListCoreRuntimesMeta;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.ListCoreRuntimesResponseEx;
 import com.huaweicloud.agentarts.sdk.core.Constants;
 import com.huaweicloud.agentarts.sdk.core.config.AgentArtsConfig;
 import com.huaweicloud.agentarts.sdk.core.config.AgentArtsConfigList;
+import com.huaweicloud.sdk.agentarts.v1.model.CoreRunAgentRuntimeBasic;
 import com.huaweicloud.sdk.agentarts.v1.model.DeleteCoreRuntimeRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimesRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimesResponse;
 
 /**
  * Destroy operation: delete a deployed agent from Huawei Cloud.
@@ -55,7 +54,7 @@ public class DestroyOperation {
         System.out.println("Destroying agent '" + name + "' in region " + actualRegion + "...");
         try {
             ControlPlaneClient control = new ControlPlaneClient(actualRegion, skipSsl);
-            CoreRunAgentRuntimeBasicEx target = findByName(control, name);
+            CoreRunAgentRuntimeBasic target = findByName(control, name);
             if (target != null) {
                 control.invoke("DeleteCoreRuntime", control.getSyncClient().deleteCoreRuntimeInvoker(
                         new DeleteCoreRuntimeRequest().withRuntimeId(target.getId())));
@@ -74,21 +73,19 @@ public class DestroyOperation {
     /**
      * Mirrors the previous lookup: same paging window and exact-name match.
      *
-     * <p>The list call goes through the temporary U6 supplement on the shared HcClient: the
-     * generated item types {@code workload_identity_urn} as UUID, which fails deserialization for
-     * every existing runtime. Delete the supplement and call {@code listCoreRuntimes} once
-     * upstream fixes the type.</p>
+     * <p>The list call goes through the generated {@code listCoreRuntimes} invoker on the shared
+     * HcClient: upstream 3.1.227 types {@code workload_identity_urn} as a string, so the generated
+     * items deserialize for every existing runtime.</p>
      */
-    private static CoreRunAgentRuntimeBasicEx findByName(ControlPlaneClient control, String name) {
-        ListCoreRuntimesResponseEx response = control.invoke(
-                new ListCoreRuntimesRequest().withName(name)
+    private static CoreRunAgentRuntimeBasic findByName(ControlPlaneClient control, String name) {
+        ListCoreRuntimesResponse response = control.invoke("ListCoreRuntimes",
+                control.getSyncClient().listCoreRuntimesInvoker(new ListCoreRuntimesRequest().withName(name)
                         .withMatchType(ListCoreRuntimesRequest.MatchTypeEnum.EXACT)
-                        .withOffset(1).withLimit(10),
-                ListCoreRuntimesMeta.listCoreRuntimes);
+                        .withOffset(1).withLimit(10)));
         if (response.getItems() == null) {
             return null;
         }
-        for (CoreRunAgentRuntimeBasicEx item : response.getItems()) {
+        for (CoreRunAgentRuntimeBasic item : response.getItems()) {
             if (name.equals(item.getName())) {
                 return item;
             }

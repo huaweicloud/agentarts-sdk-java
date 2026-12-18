@@ -1,14 +1,7 @@
 package com.huaweicloud.agentarts.toolkit.operations;
 
 import com.huaweicloud.agentarts.sdk.controlplane.ControlPlaneClient;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreRunAgentRuntimeBasicEx;
 import com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreRunInvokeConfigEx;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.CreateCoreRuntimeMeta;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.CreateCoreRuntimeResponseEx;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.ListCoreRuntimesMeta;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.ListCoreRuntimesResponseEx;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.UpdateCoreRuntimeMeta;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.UpdateCoreRuntimeResponseEx;
 import com.huaweicloud.agentarts.sdk.core.config.AgentArtsConfig;
 import com.huaweicloud.agentarts.sdk.core.config.AgentArtsConfigList;
 import com.huaweicloud.agentarts.sdk.core.config.BaseConfig;
@@ -16,11 +9,15 @@ import com.huaweicloud.agentarts.sdk.core.config.InvokeConfig;
 import com.huaweicloud.agentarts.sdk.core.config.RuntimeConfig;
 import com.huaweicloud.sdk.agentarts.v1.AgentArtsClient;
 import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreRuntimeRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreRuntimeResponse;
 import com.huaweicloud.sdk.agentarts.v1.model.CoreRunAgentRuntimeBasic;
 import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimesRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimesResponse;
 import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreRunInvokeConfig;
 import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreRuntimeRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreRuntimeRequestBody;
+import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreRuntimeResponse;
+import com.huaweicloud.sdk.core.invoker.SyncInvoker;
 import com.huaweicloud.sdk.core.utils.JsonUtils;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -49,7 +46,6 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -60,9 +56,9 @@ import static org.mockito.Mockito.when;
  * and that the fields upstream has not released yet still reach the wire through the temporary
  * supplements. The generated client is mocked, so no network access occurs; {@code --skip-build}
  * with a configured artifact URL keeps Docker out of the path. The find-by-name lookup and the
- * create/update calls all go through the temporary U6 supplements' {@code HttpRequestDef}s, now
- * routed via {@code ControlPlaneClient.invoke(request, meta)} (which builds a SyncInvoker on the
- * shared HcClient and applies retry plus failure logging). The helper is stubbed on the mocked
+ * create/update calls all go through the generated {@code AgentArtsClient} invokers, routed via
+ * {@code ControlPlaneClient.invoke(String, SyncInvoker)} (which applies retry plus failure logging
+ * on the shared HcClient). Both the generated client and the helper are stubbed on the mocked
  * ControlPlaneClient.</p>
  */
 class DeployOperationControlPlaneTest {
@@ -166,46 +162,57 @@ class DeployOperationControlPlaneTest {
                 + "Step 5/5: Creating AgentArts runtime for '" + NAME + "'\n";
     }
 
-    private static ListCoreRuntimesResponseEx listing(CoreRunAgentRuntimeBasicEx... items) {
-        return new ListCoreRuntimesResponseEx().withItems(List.of(items)).withTotal(items.length);
+    private static ListCoreRuntimesResponse listing(CoreRunAgentRuntimeBasic... items) {
+        return new ListCoreRuntimesResponse().withItems(List.of(items)).withTotal(items.length);
     }
 
-    private static CoreRunAgentRuntimeBasicEx item(String name, UUID id) {
-        return new CoreRunAgentRuntimeBasicEx().withId(id).withName(name);
+    private static CoreRunAgentRuntimeBasic item(String name, UUID id) {
+        return new CoreRunAgentRuntimeBasic().withId(id).withName(name);
     }
 
-    private static CoreRunAgentRuntimeBasicEx item(String name, UUID id, CoreRunAgentRuntimeBasic.ArchEnum arch) {
-        CoreRunAgentRuntimeBasicEx item = item(name, id);
+    private static CoreRunAgentRuntimeBasic item(String name, UUID id, CoreRunAgentRuntimeBasic.ArchEnum arch) {
+        CoreRunAgentRuntimeBasic item = item(name, id);
         item.setArch(arch);
         return item;
     }
 
-    /** The find-by-name lookup is routed through ControlPlaneClient.invoke(request, meta). */
-    private static void stubList(ControlPlaneClient m, ListCoreRuntimesResponseEx response) {
-        when(m.invoke(any(ListCoreRuntimesRequest.class), eq(ListCoreRuntimesMeta.listCoreRuntimes)))
-                .thenReturn(response);
+    /** The generated client returns a fresh invoker per call; one mock invoker serves every lookup. */
+    @SuppressWarnings("unchecked")
+    private static void listInvoker(AgentArtsClient api) {
+        SyncInvoker<ListCoreRuntimesRequest, ListCoreRuntimesResponse> invoker = mock(SyncInvoker.class);
+        when(api.listCoreRuntimesInvoker(any(ListCoreRuntimesRequest.class))).thenReturn(invoker);
     }
 
-    /** Create is routed through ControlPlaneClient.invoke(request, meta). */
-    private static void stubCreate(ControlPlaneClient m, CreateCoreRuntimeResponseEx response) {
-        when(m.invoke(any(CreateCoreRuntimeRequest.class), eq(CreateCoreRuntimeMeta.createCoreRuntime)))
-                .thenReturn(response);
+    /** The find-by-name lookup goes through the generated invoker + invoke(operation, invoker). */
+    private static void stubList(AgentArtsClient api, ControlPlaneClient m, ListCoreRuntimesResponse response) {
+        listInvoker(api);
+        when(m.invoke(eq("ListCoreRuntimes"), any(SyncInvoker.class))).thenReturn(response);
     }
 
-    /** Update is routed through ControlPlaneClient.invoke(request, meta). */
-    private static void stubUpdate(ControlPlaneClient m, UpdateCoreRuntimeResponseEx response) {
-        when(m.invoke(any(UpdateCoreRuntimeRequest.class), eq(UpdateCoreRuntimeMeta.updateCoreRuntime)))
-                .thenReturn(response);
+    /** Create goes through the generated invoker + invoke(operation, invoker). */
+    @SuppressWarnings("unchecked")
+    private static void stubCreate(AgentArtsClient api, ControlPlaneClient m, CreateCoreRuntimeResponse response) {
+        when(api.createCoreRuntimeInvoker(any(CreateCoreRuntimeRequest.class)))
+                .thenReturn(mock(SyncInvoker.class));
+        when(m.invoke(eq("CreateCoreRuntime"), any(SyncInvoker.class))).thenReturn(response);
     }
 
-    private static CreateCoreRuntimeResponseEx createResponse(UUID id) {
-        CreateCoreRuntimeResponseEx response = new CreateCoreRuntimeResponseEx();
+    /** Update goes through the generated invoker + invoke(operation, invoker). */
+    @SuppressWarnings("unchecked")
+    private static void stubUpdate(AgentArtsClient api, ControlPlaneClient m, UpdateCoreRuntimeResponse response) {
+        when(api.updateCoreRuntimeInvoker(any(UpdateCoreRuntimeRequest.class)))
+                .thenReturn(mock(SyncInvoker.class));
+        when(m.invoke(eq("UpdateCoreRuntime"), any(SyncInvoker.class))).thenReturn(response);
+    }
+
+    private static CreateCoreRuntimeResponse createResponse(UUID id) {
+        CreateCoreRuntimeResponse response = new CreateCoreRuntimeResponse();
         response.setId(id);
         return response;
     }
 
-    private static UpdateCoreRuntimeResponseEx updateResponse(UUID id) {
-        UpdateCoreRuntimeResponseEx response = new UpdateCoreRuntimeResponseEx();
+    private static UpdateCoreRuntimeResponse updateResponse(UUID id) {
+        UpdateCoreRuntimeResponse response = new UpdateCoreRuntimeResponse();
         response.setId(id);
         return response;
     }
@@ -226,8 +233,8 @@ class DeployOperationControlPlaneTest {
         try (MockedConstruction<ControlPlaneClient> mocked = Mockito.mockConstruction(
                 ControlPlaneClient.class, (mm, ctx) -> {
                     when(mm.getSyncClient()).thenReturn(api);
-                    stubList(mm, listing());
-                    stubCreate(mm, createResponse(runtimeId));
+                    stubList(api, mm, listing());
+                    stubCreate(api, mm, createResponse(runtimeId));
                 })) {
             result = deploy();
             m = mocked.constructed().get(0);
@@ -236,10 +243,8 @@ class DeployOperationControlPlaneTest {
         assertTrue(result);
         assertEquals(expectedSuccess(runtimeId), stdout());
         assertEquals("", stderr());
-        verify(m, never()).invoke(any(UpdateCoreRuntimeRequest.class),
-                eq(UpdateCoreRuntimeMeta.updateCoreRuntime));
-        // Create/update no longer touch the generated client methods at all.
-        verifyNoInteractions(api);
+        verify(api, never()).updateCoreRuntimeInvoker(any(UpdateCoreRuntimeRequest.class));
+        verify(api).createCoreRuntimeInvoker(any(CreateCoreRuntimeRequest.class));
     }
 
     @Test
@@ -251,15 +256,17 @@ class DeployOperationControlPlaneTest {
         try (MockedConstruction<ControlPlaneClient> mocked = Mockito.mockConstruction(
                 ControlPlaneClient.class, (mm, ctx) -> {
                     when(mm.getSyncClient()).thenReturn(api);
-                    stubList(mm, listing());
-                    stubCreate(mm, createResponse(UUID.randomUUID()));
+                    stubList(api, mm, listing());
+                    stubCreate(api, mm, createResponse(UUID.randomUUID()));
                 })) {
             deploy();
             m = mocked.constructed().get(0);
         }
 
+        // The create reaches the wire through the generated invoker, wrapped by invoke(operation, invoker).
         ArgumentCaptor<CreateCoreRuntimeRequest> captor = ArgumentCaptor.forClass(CreateCoreRuntimeRequest.class);
-        verify(m).invoke(captor.capture(), eq(CreateCoreRuntimeMeta.createCoreRuntime));
+        verify(api).createCoreRuntimeInvoker(captor.capture());
+        verify(m).invoke(eq("CreateCoreRuntime"), any(SyncInvoker.class));
         assertInstanceOf(CoreRunInvokeConfigEx.class, captor.getValue().getBody().getInvokeConfig());
 
         // Serialize exactly what HcClient.buildRequestBody serializes.
@@ -292,19 +299,17 @@ class DeployOperationControlPlaneTest {
 
         AgentArtsClient api = mock(AgentArtsClient.class);
 
-        ControlPlaneClient m;
-        try (MockedConstruction<ControlPlaneClient> mocked = Mockito.mockConstruction(
+        try (MockedConstruction<ControlPlaneClient> ignored = Mockito.mockConstruction(
                 ControlPlaneClient.class, (mm, ctx) -> {
                     when(mm.getSyncClient()).thenReturn(api);
-                    stubList(mm, listing());
-                    stubCreate(mm, createResponse(UUID.randomUUID()));
+                    stubList(api, mm, listing());
+                    stubCreate(api, mm, createResponse(UUID.randomUUID()));
                 })) {
             assertTrue(deploy());
-            m = mocked.constructed().get(0);
         }
 
         ArgumentCaptor<CreateCoreRuntimeRequest> captor = ArgumentCaptor.forClass(CreateCoreRuntimeRequest.class);
-        verify(m).invoke(captor.capture(), eq(CreateCoreRuntimeMeta.createCoreRuntime));
+        verify(api).createCoreRuntimeInvoker(captor.capture());
         String json = JsonUtils.toJSON(captor.getValue().getBody());
         assertTrue(json.contains("\"identity_configuration\":{\"authorizer_type\":\"IAM\"}"), json);
         assertFalse(json.contains("discovery_url"), json);
@@ -329,19 +334,17 @@ class DeployOperationControlPlaneTest {
 
         AgentArtsClient api = mock(AgentArtsClient.class);
 
-        ControlPlaneClient m;
-        try (MockedConstruction<ControlPlaneClient> mocked = Mockito.mockConstruction(
+        try (MockedConstruction<ControlPlaneClient> ignored = Mockito.mockConstruction(
                 ControlPlaneClient.class, (mm, ctx) -> {
                     when(mm.getSyncClient()).thenReturn(api);
-                    stubList(mm, listing());
-                    stubCreate(mm, createResponse(UUID.randomUUID()));
+                    stubList(api, mm, listing());
+                    stubCreate(api, mm, createResponse(UUID.randomUUID()));
                 })) {
             assertTrue(deploy());
-            m = mocked.constructed().get(0);
         }
 
         ArgumentCaptor<CreateCoreRuntimeRequest> captor = ArgumentCaptor.forClass(CreateCoreRuntimeRequest.class);
-        verify(m).invoke(captor.capture(), eq(CreateCoreRuntimeMeta.createCoreRuntime));
+        verify(api).createCoreRuntimeInvoker(captor.capture());
         String json = JsonUtils.toJSON(captor.getValue().getBody());
         assertTrue(json.contains("\"network_config\":{\"network_mode\":\"PUBLIC\"}"), json);
         assertFalse(json.contains("vpc_config"), json);
@@ -358,8 +361,8 @@ class DeployOperationControlPlaneTest {
         try (MockedConstruction<ControlPlaneClient> mocked = Mockito.mockConstruction(
                 ControlPlaneClient.class, (mm, ctx) -> {
                     when(mm.getSyncClient()).thenReturn(api);
-                    stubList(mm, listing(item(NAME, runtimeId)));
-                    stubUpdate(mm, updateResponse(runtimeId));
+                    stubList(api, mm, listing(item(NAME, runtimeId)));
+                    stubUpdate(api, mm, updateResponse(runtimeId));
                 })) {
             result = deploy();
             m = mocked.constructed().get(0);
@@ -368,13 +371,11 @@ class DeployOperationControlPlaneTest {
         assertTrue(result);
         assertEquals(expectedSuccess(runtimeId), stdout());
         assertEquals("", stderr());
-        verify(m, never()).invoke(any(CreateCoreRuntimeRequest.class),
-                eq(CreateCoreRuntimeMeta.createCoreRuntime));
-        // Create/update no longer touch the generated client methods at all.
-        verifyNoInteractions(api);
+        verify(api, never()).createCoreRuntimeInvoker(any(CreateCoreRuntimeRequest.class));
 
         ArgumentCaptor<UpdateCoreRuntimeRequest> captor = ArgumentCaptor.forClass(UpdateCoreRuntimeRequest.class);
-        verify(m).invoke(captor.capture(), eq(UpdateCoreRuntimeMeta.updateCoreRuntime));
+        verify(api).updateCoreRuntimeInvoker(captor.capture());
+        verify(m).invoke(eq("UpdateCoreRuntime"), any(SyncInvoker.class));
         assertEquals(runtimeId, captor.getValue().getRuntimeId());
     }
 
@@ -388,15 +389,17 @@ class DeployOperationControlPlaneTest {
         try (MockedConstruction<ControlPlaneClient> mocked = Mockito.mockConstruction(
                 ControlPlaneClient.class, (mm, ctx) -> {
                     when(mm.getSyncClient()).thenReturn(api);
-                    stubList(mm, listing(item(NAME, runtimeId)));
-                    stubUpdate(mm, updateResponse(runtimeId));
+                    stubList(api, mm, listing(item(NAME, runtimeId)));
+                    stubUpdate(api, mm, updateResponse(runtimeId));
                 })) {
             deploy();
             m = mocked.constructed().get(0);
         }
 
+        // The update reaches the wire through the generated invoker, wrapped by invoke(operation, invoker).
         ArgumentCaptor<UpdateCoreRuntimeRequest> captor = ArgumentCaptor.forClass(UpdateCoreRuntimeRequest.class);
-        verify(m).invoke(captor.capture(), eq(UpdateCoreRuntimeMeta.updateCoreRuntime));
+        verify(api).updateCoreRuntimeInvoker(captor.capture());
+        verify(m).invoke(eq("UpdateCoreRuntime"), any(SyncInvoker.class));
         assertInstanceOf(UpdateCoreRuntimeRequestBody.class, captor.getValue().getBody());
         assertInstanceOf(UpdateCoreRunInvokeConfig.class, captor.getValue().getBody().getInvokeConfig());
 
@@ -419,19 +422,17 @@ class DeployOperationControlPlaneTest {
         UUID wanted = UUID.randomUUID();
         AgentArtsClient api = mock(AgentArtsClient.class);
 
-        ControlPlaneClient m;
-        try (MockedConstruction<ControlPlaneClient> mocked = Mockito.mockConstruction(
+        try (MockedConstruction<ControlPlaneClient> ignored = Mockito.mockConstruction(
                 ControlPlaneClient.class, (mm, ctx) -> {
                     when(mm.getSyncClient()).thenReturn(api);
-                    stubList(mm, listing(item(NAME + "-canary", UUID.randomUUID()), item(NAME, wanted)));
-                    stubUpdate(mm, updateResponse(wanted));
+                    stubList(api, mm, listing(item(NAME + "-canary", UUID.randomUUID()), item(NAME, wanted)));
+                    stubUpdate(api, mm, updateResponse(wanted));
                 })) {
             assertTrue(deploy());
-            m = mocked.constructed().get(0);
         }
 
         ArgumentCaptor<UpdateCoreRuntimeRequest> captor = ArgumentCaptor.forClass(UpdateCoreRuntimeRequest.class);
-        verify(m).invoke(captor.capture(), eq(UpdateCoreRuntimeMeta.updateCoreRuntime));
+        verify(api).updateCoreRuntimeInvoker(captor.capture());
         assertEquals(wanted, captor.getValue().getRuntimeId());
     }
 
@@ -441,22 +442,17 @@ class DeployOperationControlPlaneTest {
         UUID runtimeId = UUID.randomUUID();
         AgentArtsClient api = mock(AgentArtsClient.class);
 
-        ControlPlaneClient m;
-        try (MockedConstruction<ControlPlaneClient> mocked = Mockito.mockConstruction(
+        try (MockedConstruction<ControlPlaneClient> ignored = Mockito.mockConstruction(
                 ControlPlaneClient.class, (mm, ctx) -> {
                     when(mm.getSyncClient()).thenReturn(api);
-                    stubList(mm, new ListCoreRuntimesResponseEx());
-                    stubCreate(mm, createResponse(runtimeId));
+                    stubList(api, mm, new ListCoreRuntimesResponse());
+                    stubCreate(api, mm, createResponse(runtimeId));
                 })) {
             assertTrue(deploy());
-            m = mocked.constructed().get(0);
         }
 
         assertEquals(expectedSuccess(runtimeId), stdout());
-        verify(m, never()).invoke(any(UpdateCoreRuntimeRequest.class),
-                eq(UpdateCoreRuntimeMeta.updateCoreRuntime));
-        // Create/update no longer touch the generated client methods at all.
-        verifyNoInteractions(api);
+        verify(api, never()).updateCoreRuntimeInvoker(any(UpdateCoreRuntimeRequest.class));
     }
 
     @Test
@@ -468,15 +464,16 @@ class DeployOperationControlPlaneTest {
         try (MockedConstruction<ControlPlaneClient> mocked = Mockito.mockConstruction(
                 ControlPlaneClient.class, (mm, ctx) -> {
                     when(mm.getSyncClient()).thenReturn(api);
-                    stubList(mm, listing());
-                    stubCreate(mm, createResponse(UUID.randomUUID()));
+                    stubList(api, mm, listing());
+                    stubCreate(api, mm, createResponse(UUID.randomUUID()));
                 })) {
             deploy();
             m = mocked.constructed().get(0);
         }
 
         ArgumentCaptor<ListCoreRuntimesRequest> captor = ArgumentCaptor.forClass(ListCoreRuntimesRequest.class);
-        verify(m).invoke(captor.capture(), eq(ListCoreRuntimesMeta.listCoreRuntimes));
+        verify(api).listCoreRuntimesInvoker(captor.capture());
+        verify(m).invoke(eq("ListCoreRuntimes"), any(SyncInvoker.class));
         assertEquals(NAME, captor.getValue().getName());
         assertEquals(ListCoreRuntimesRequest.MatchTypeEnum.EXACT, captor.getValue().getMatchType());
         assertEquals(1, captor.getValue().getOffset());
@@ -492,8 +489,10 @@ class DeployOperationControlPlaneTest {
         try (MockedConstruction<ControlPlaneClient> mocked = Mockito.mockConstruction(
                 ControlPlaneClient.class, (m, ctx) -> {
                     when(m.getSyncClient()).thenReturn(api);
-                    stubList(m, listing());
-                    when(m.invoke(any(CreateCoreRuntimeRequest.class), eq(CreateCoreRuntimeMeta.createCoreRuntime)))
+                    stubList(api, m, listing());
+                    when(api.createCoreRuntimeInvoker(any(CreateCoreRuntimeRequest.class)))
+                            .thenReturn(mock(SyncInvoker.class));
+                    when(m.invoke(eq("CreateCoreRuntime"), any(SyncInvoker.class)))
                             .thenThrow(new RuntimeException("boom"));
                 })) {
             result = deploy();
@@ -514,8 +513,10 @@ class DeployOperationControlPlaneTest {
         try (MockedConstruction<ControlPlaneClient> mocked = Mockito.mockConstruction(
                 ControlPlaneClient.class, (m, ctx) -> {
                     when(m.getSyncClient()).thenReturn(api);
-                    stubList(m, listing(item(NAME, UUID.randomUUID())));
-                    when(m.invoke(any(UpdateCoreRuntimeRequest.class), eq(UpdateCoreRuntimeMeta.updateCoreRuntime)))
+                    stubList(api, m, listing(item(NAME, UUID.randomUUID())));
+                    when(api.updateCoreRuntimeInvoker(any(UpdateCoreRuntimeRequest.class)))
+                            .thenReturn(mock(SyncInvoker.class));
+                    when(m.invoke(eq("UpdateCoreRuntime"), any(SyncInvoker.class)))
                             .thenThrow(new RuntimeException("upstream rejected"));
                 })) {
             result = deploy();
@@ -532,27 +533,22 @@ class DeployOperationControlPlaneTest {
         AgentArtsClient api = mock(AgentArtsClient.class);
 
         boolean result;
-        ControlPlaneClient m;
-        try (MockedConstruction<ControlPlaneClient> mocked = Mockito.mockConstruction(
+        try (MockedConstruction<ControlPlaneClient> ignored = Mockito.mockConstruction(
                 ControlPlaneClient.class, (mm, ctx) -> {
                     when(mm.getSyncClient()).thenReturn(api);
-                    when(mm.invoke(any(ListCoreRuntimesRequest.class), eq(ListCoreRuntimesMeta.listCoreRuntimes)))
+                    listInvoker(api);
+                    when(mm.invoke(eq("ListCoreRuntimes"), any(SyncInvoker.class)))
                             .thenThrow(new RuntimeException("list failed"));
                 })) {
             result = deploy();
-            m = mocked.constructed().get(0);
         }
 
         assertFalse(result);
         // The lookup now precedes the image step, so nothing of the deploy steps has been printed.
         assertEquals(expectedConfiguration(), stdout());
         assertEquals("Failed to create runtime: list failed\n", stderr());
-        verify(m, never()).invoke(any(CreateCoreRuntimeRequest.class),
-                eq(CreateCoreRuntimeMeta.createCoreRuntime));
-        verify(m, never()).invoke(any(UpdateCoreRuntimeRequest.class),
-                eq(UpdateCoreRuntimeMeta.updateCoreRuntime));
-        // Create/update no longer touch the generated client methods at all.
-        verifyNoInteractions(api);
+        verify(api, never()).createCoreRuntimeInvoker(any(CreateCoreRuntimeRequest.class));
+        verify(api, never()).updateCoreRuntimeInvoker(any(UpdateCoreRuntimeRequest.class));
     }
 
     @Test
@@ -600,8 +596,8 @@ class DeployOperationControlPlaneTest {
         try (MockedConstruction<ControlPlaneClient> mocked = Mockito.mockConstruction(
                 ControlPlaneClient.class, (m, ctx) -> {
                     when(m.getSyncClient()).thenReturn(api);
-                    stubList(m, listing());
-                    stubCreate(m, createResponse(null));
+                    stubList(api, m, listing());
+                    stubCreate(api, m, createResponse(null));
                 })) {
             result = deploy();
         }
@@ -613,7 +609,7 @@ class DeployOperationControlPlaneTest {
 
     // ---------------------------------------------------- live workload_identity_urn payload (U6)
 
-    /** The URN the service really returns; upstream types the field UUID and cannot parse it. */
+    /** The URN the service really returns; upstream 3.1.227 types the field as a String. */
     private static final String WORKLOAD_URN =
             "agentIdentity:cn-southwest-2:6cb708a465b6475ab8157e844e5b4e7f:workloadIdentity:"
                     + "workloadIdentityDirectory/default/agent-" + NAME;
@@ -633,10 +629,11 @@ class DeployOperationControlPlaneTest {
         try (MockedConstruction<ControlPlaneClient> mocked = Mockito.mockConstruction(
                 ControlPlaneClient.class, (m, ctx) -> {
                     when(m.getSyncClient()).thenReturn(api);
-                    stubList(m, listing());
-                    // Deserialize the real service payload rather than hand-building the response: reading it is
-                    // the exact step that made `agentarts deploy` exit 1 after creating the runtime server-side.
-                    stubCreate(m, JsonUtils.toObject(runtimePayload(runtimeId), CreateCoreRuntimeResponseEx.class));
+                    stubList(api, m, listing());
+                    // Deserialize the real service payload into the generated response rather than hand-building
+                    // it: reading it is the exact step that made `agentarts deploy` exit 1 while upstream typed
+                    // the URN as UUID (fixed in 3.1.227).
+                    stubCreate(api, m, JsonUtils.toObject(runtimePayload(runtimeId), CreateCoreRuntimeResponse.class));
                 })) {
             result = deploy();
         }
@@ -656,8 +653,8 @@ class DeployOperationControlPlaneTest {
         try (MockedConstruction<ControlPlaneClient> mocked = Mockito.mockConstruction(
                 ControlPlaneClient.class, (m, ctx) -> {
                     when(m.getSyncClient()).thenReturn(api);
-                    stubList(m, listing(item(NAME, runtimeId)));
-                    stubUpdate(m, JsonUtils.toObject(runtimePayload(runtimeId), UpdateCoreRuntimeResponseEx.class));
+                    stubList(api, m, listing(item(NAME, runtimeId)));
+                    stubUpdate(api, m, JsonUtils.toObject(runtimePayload(runtimeId), UpdateCoreRuntimeResponse.class));
                 })) {
             result = deploy();
         }

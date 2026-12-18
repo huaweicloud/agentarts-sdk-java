@@ -9,15 +9,16 @@ import com.huaweicloud.sdk.core.SdkResponse;
  * {@code body}, matching the generated {@code ShowCoreSpaceResponse}/{@code CreateCoreSpaceResponse}/
  * {@code UpdateCoreSpaceResponse} accessor shape ({@code getBody()}).
  *
- * <p>Upstream gap: the generated definitions declare no {@code body} response field, so the flat
- * wire the service actually returns never reaches {@code getBody()} (it comes back null).
- * {@link CoreSpaceBodyMeta} declares the missing {@code body} response field, which makes
+ * <p>Upstream gap: {@code AgentArtsMeta} declares no {@code body} response field for the space
+ * operations. Since 3.1.227 the generated responses bind the flat wire themselves, but only into
+ * typed sub-models that drop the explicit wire nulls the CLI renders.
+ * {@link CoreSpaceBodyMeta} declares the {@code body} response field, which makes
  * {@code HcClient} bind the whole flat payload into {@link CoreSpaceEx} and write it here — the same
  * whole-body mechanism upstream uses for e.g. {@code ListOpsDatasetSchemas}. The CLI then reads
  * {@code getBody()} exactly as it would from the generated response.</p>
  *
- * <p>DELETE THIS CLASS once upstream declares the {@code body} response field on the space
- * operations; then the generated responses can be used directly.</p>
+ * <p>DELETE THIS CLASS once the generated space responses carry the free-form sub-objects
+ * losslessly; then the generated responses can be used directly.</p>
  */
 public class CoreSpaceResponseEx extends SdkResponse {
 

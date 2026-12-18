@@ -1,12 +1,12 @@
 package com.huaweicloud.agentarts.sdk.controlplane;
 
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.ListCoreRuntimesMeta;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.ListCoreRuntimesResponseEx;
 import com.huaweicloud.sdk.agentarts.v1.AgentArtsAsyncClient;
 import com.huaweicloud.sdk.agentarts.v1.AgentArtsClient;
 import com.huaweicloud.sdk.agentarts.v1.AgentArtsMeta;
 import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimesRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimesResponse;
+import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreSpaceRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreSpaceResponse;
 import com.huaweicloud.sdk.core.HcClient;
 import com.huaweicloud.sdk.core.auth.BasicCredentials;
 import com.huaweicloud.sdk.core.auth.ICredentialProvider;
@@ -219,36 +219,36 @@ class ControlPlaneClientTest {
     void invokeAppliesConfiguredRetryOnConnectionFailure() throws Exception {
         ControlPlaneClient cp = new ControlPlaneClient(REGION, false, testProvider(), 30, 2);
         HcClient hc = injectMockHc(cp);
-        ListCoreRuntimesResponseEx response = new ListCoreRuntimesResponseEx();
-        when(hc.syncInvokeHttp(any(ListCoreRuntimesRequest.class), eq(ListCoreRuntimesMeta.listCoreRuntimes),
+        ShowCoreSpaceResponse response = new ShowCoreSpaceResponse();
+        when(hc.syncInvokeHttp(any(ShowCoreSpaceRequest.class), eq(AgentArtsMeta.showCoreSpace),
                 any(SdkExchange.class), any()))
                 .thenThrow(new ConnectionException("connection refused"))
                 .thenReturn(response);
 
-        ListCoreRuntimesResponseEx result = cp.invoke(
-                new ListCoreRuntimesRequest().withName("demo"), ListCoreRuntimesMeta.listCoreRuntimes);
+        ShowCoreSpaceResponse result = cp.invoke(
+                new ShowCoreSpaceRequest(), AgentArtsMeta.showCoreSpace);
 
         assertSame(response, result);
-        verify(hc, times(2)).syncInvokeHttp(any(ListCoreRuntimesRequest.class),
-                eq(ListCoreRuntimesMeta.listCoreRuntimes), any(SdkExchange.class), any());
+        verify(hc, times(2)).syncInvokeHttp(any(ShowCoreSpaceRequest.class),
+                eq(AgentArtsMeta.showCoreSpace), any(SdkExchange.class), any());
     }
 
     @Test
     void invokeAppliesConfiguredRetryOnTimeoutFailure() throws Exception {
         ControlPlaneClient cp = new ControlPlaneClient(REGION, false, testProvider(), 30, 2);
         HcClient hc = injectMockHc(cp);
-        ListCoreRuntimesResponseEx response = new ListCoreRuntimesResponseEx();
-        when(hc.syncInvokeHttp(any(ListCoreRuntimesRequest.class), eq(ListCoreRuntimesMeta.listCoreRuntimes),
+        ShowCoreSpaceResponse response = new ShowCoreSpaceResponse();
+        when(hc.syncInvokeHttp(any(ShowCoreSpaceRequest.class), eq(AgentArtsMeta.showCoreSpace),
                 any(SdkExchange.class), any()))
                 .thenThrow(new CallTimeoutException("read timed out"))
                 .thenReturn(response);
 
-        ListCoreRuntimesResponseEx result = cp.invoke(
-                new ListCoreRuntimesRequest().withName("demo"), ListCoreRuntimesMeta.listCoreRuntimes);
+        ShowCoreSpaceResponse result = cp.invoke(
+                new ShowCoreSpaceRequest(), AgentArtsMeta.showCoreSpace);
 
         assertSame(response, result);
-        verify(hc, times(2)).syncInvokeHttp(any(ListCoreRuntimesRequest.class),
-                eq(ListCoreRuntimesMeta.listCoreRuntimes), any(SdkExchange.class), any());
+        verify(hc, times(2)).syncInvokeHttp(any(ShowCoreSpaceRequest.class),
+                eq(AgentArtsMeta.showCoreSpace), any(SdkExchange.class), any());
     }
 
     @Test
@@ -263,30 +263,30 @@ class ControlPlaneClientTest {
     void invokeDoesNotRetrySslHandshakeFailures() throws Exception {
         ControlPlaneClient cp = new ControlPlaneClient(REGION, false, testProvider(), 30, 2);
         HcClient hc = injectMockHc(cp);
-        when(hc.syncInvokeHttp(any(ListCoreRuntimesRequest.class), eq(ListCoreRuntimesMeta.listCoreRuntimes),
+        when(hc.syncInvokeHttp(any(ShowCoreSpaceRequest.class), eq(AgentArtsMeta.showCoreSpace),
                 any(SdkExchange.class), any()))
                 .thenThrow(new SslHandShakeException("handshake failed"));
 
         assertThrows(SslHandShakeException.class, () -> cp.invoke(
-                new ListCoreRuntimesRequest(), ListCoreRuntimesMeta.listCoreRuntimes));
+                new ShowCoreSpaceRequest(), AgentArtsMeta.showCoreSpace));
 
-        verify(hc, times(1)).syncInvokeHttp(any(ListCoreRuntimesRequest.class),
-                eq(ListCoreRuntimesMeta.listCoreRuntimes), any(SdkExchange.class), any());
+        verify(hc, times(1)).syncInvokeHttp(any(ShowCoreSpaceRequest.class),
+                eq(AgentArtsMeta.showCoreSpace), any(SdkExchange.class), any());
     }
 
     @Test
     void invokeMakesExactlyOneAttemptWhenRetryTimesIsZero() throws Exception {
         ControlPlaneClient cp = new ControlPlaneClient(REGION, false, testProvider(), 30, 0);
         HcClient hc = injectMockHc(cp);
-        when(hc.syncInvokeHttp(any(ListCoreRuntimesRequest.class), eq(ListCoreRuntimesMeta.listCoreRuntimes),
+        when(hc.syncInvokeHttp(any(ShowCoreSpaceRequest.class), eq(AgentArtsMeta.showCoreSpace),
                 any(SdkExchange.class), any()))
                 .thenThrow(new ConnectionException("connection refused"));
 
         assertThrows(ConnectionException.class, () -> cp.invoke(
-                new ListCoreRuntimesRequest(), ListCoreRuntimesMeta.listCoreRuntimes));
+                new ShowCoreSpaceRequest(), AgentArtsMeta.showCoreSpace));
 
-        verify(hc, times(1)).syncInvokeHttp(any(ListCoreRuntimesRequest.class),
-                eq(ListCoreRuntimesMeta.listCoreRuntimes), any(SdkExchange.class), any());
+        verify(hc, times(1)).syncInvokeHttp(any(ShowCoreSpaceRequest.class),
+                eq(AgentArtsMeta.showCoreSpace), any(SdkExchange.class), any());
     }
 
     @Test
@@ -314,14 +314,14 @@ class ControlPlaneClientTest {
      * SLF4J output (slf4j-simple writes to stderr), mirroring {@link #constructionLogOmitsCredentials}.
      */
     private static String captureInvokeFailureLog(ControlPlaneClient cp, HcClient hc, SdkException failure) {
-        when(hc.syncInvokeHttp(any(ListCoreRuntimesRequest.class), eq(ListCoreRuntimesMeta.listCoreRuntimes),
+        when(hc.syncInvokeHttp(any(ShowCoreSpaceRequest.class), eq(AgentArtsMeta.showCoreSpace),
                 any(SdkExchange.class), any())).thenThrow(failure);
         PrintStream originalErr = System.err;
         ByteArrayOutputStream captured = new ByteArrayOutputStream();
         System.setErr(new PrintStream(captured, true, StandardCharsets.UTF_8));
         try {
             assertThrows(SdkException.class, () -> cp.invoke(
-                    new ListCoreRuntimesRequest().withName("demo"), ListCoreRuntimesMeta.listCoreRuntimes));
+                    new ShowCoreSpaceRequest(), AgentArtsMeta.showCoreSpace));
         } finally {
             System.setErr(originalErr);
         }
@@ -329,7 +329,7 @@ class ControlPlaneClientTest {
     }
 
     private static void assertDiagnoses(String log, String classification) {
-        assertTrue(log.contains("ListCoreRuntimes"), log);
+        assertTrue(log.contains("ShowCoreSpace"), log);
         assertTrue(log.contains(EXPECTED_ENDPOINT), log);
         assertTrue(log.contains("classification=" + classification), log);
         assertTrue(log.contains("timeoutSeconds=30"), log);
@@ -380,7 +380,7 @@ class ControlPlaneClientTest {
         String log = captureInvokeFailureLog(cp, hc,
                 new ServiceResponseException(500, "AgentArts.500", "internal service error", "req-abc-123"));
 
-        assertTrue(log.contains("ListCoreRuntimes"), log);
+        assertTrue(log.contains("ShowCoreSpace"), log);
         assertTrue(log.contains(EXPECTED_ENDPOINT), log);
         assertTrue(log.contains("classification=service-side"), log);
         assertTrue(log.contains("timeoutSeconds=12"), log);
@@ -394,7 +394,7 @@ class ControlPlaneClientTest {
         assertFalse(log.contains("unit-test-ak"), "AK must not be logged");
         assertFalse(log.contains("unit-test-sk"), "SK must not be logged");
         // A service-side error is not retried (only ConnectionException is).
-        verify(hc, times(1)).syncInvokeHttp(any(ListCoreRuntimesRequest.class),
-                eq(ListCoreRuntimesMeta.listCoreRuntimes), any(SdkExchange.class), any());
+        verify(hc, times(1)).syncInvokeHttp(any(ShowCoreSpaceRequest.class),
+                eq(AgentArtsMeta.showCoreSpace), any(SdkExchange.class), any());
     }
 }

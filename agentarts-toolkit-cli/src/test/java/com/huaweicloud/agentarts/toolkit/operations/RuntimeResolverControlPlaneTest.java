@@ -1,19 +1,20 @@
 package com.huaweicloud.agentarts.toolkit.operations;
 
 import com.huaweicloud.agentarts.sdk.controlplane.ControlPlaneClient;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreRunAgentRuntimeBasicEx;
 import com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreRuntimeAccessEndpointMeta;
 import com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreRuntimeAccessEndpointResponse;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.ListCoreRuntimesMeta;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.ListCoreRuntimesResponseEx;
 import com.huaweicloud.agentarts.sdk.core.Constants;
 import com.huaweicloud.agentarts.sdk.core.config.AgentArtsConfig;
 import com.huaweicloud.agentarts.sdk.core.config.AgentArtsConfigList;
 import com.huaweicloud.agentarts.sdk.core.config.BaseConfig;
 import com.huaweicloud.agentarts.sdk.core.config.RuntimeConfig;
 import com.huaweicloud.agentarts.sdk.service.runtime.RuntimeClient;
+import com.huaweicloud.sdk.agentarts.v1.AgentArtsClient;
+import com.huaweicloud.sdk.agentarts.v1.model.CoreRunAgentRuntimeBasic;
 import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimesRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimesResponse;
 import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreRuntimeRequest;
+import com.huaweicloud.sdk.core.invoker.SyncInvoker;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -35,6 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -47,11 +49,13 @@ import static org.mockito.Mockito.when;
  * endpoint plus the exact exception messages on the not-found/failure branches. The lookup order
  * (agentId → agentName → configKey) and the paging window must stay identical to the previous implementation.</p>
  *
- * <p>Both control-plane reads go through temporary supplements, now routed via
- * {@code ControlPlaneClient.invoke(request, meta)} (which builds a SyncInvoker on the shared
- * HcClient and applies retry plus failure logging): the list lookup uses the U6 supplement (upstream
- * types {@code workload_identity_urn} as UUID) and {@code access_endpoint} is not in the generated
- * response model yet. The helper is stubbed on the mocked ControlPlaneClient; no network access
+ * <p>The list lookup goes through the generated {@code listCoreRuntimes} invoker (upstream 3.1.227
+ * types {@code workload_identity_urn} as a string), routed via
+ * {@code ControlPlaneClient.invoke(String, SyncInvoker)}; {@code access_endpoint} is still read
+ * through the temporary {@link CoreRuntimeAccessEndpointResponse} supplement via
+ * {@code ControlPlaneClient.invoke(request, meta)}, because the generated nested model does not
+ * declare the {@code version_detail.invoke_config.access_endpoint} location. Both apply retry plus
+ * failure logging. The generated client and the helper are stubbed on mocks; no network access
  * occurs.</p>
  */
 class RuntimeResolverControlPlaneTest {
@@ -131,18 +135,32 @@ class RuntimeResolverControlPlaneTest {
                         new CoreRuntimeAccessEndpointResponse.InvokeConfig().withAccessEndpoint(accessEndpoint)));
     }
 
-    private static ListCoreRuntimesResponseEx listing(CoreRunAgentRuntimeBasicEx... items) {
-        return new ListCoreRuntimesResponseEx().withItems(List.of(items)).withTotal(items.length);
+    private static ListCoreRuntimesResponse listing(CoreRunAgentRuntimeBasic... items) {
+        return new ListCoreRuntimesResponse().withItems(List.of(items)).withTotal(items.length);
     }
 
-    private static CoreRunAgentRuntimeBasicEx item(String name, UUID id) {
-        return new CoreRunAgentRuntimeBasicEx().withId(id).withName(name);
+    private static CoreRunAgentRuntimeBasic item(String name, UUID id) {
+        return new CoreRunAgentRuntimeBasic().withId(id).withName(name);
     }
 
-    /** Both reads are routed through ControlPlaneClient.invoke(request, meta); stub the two req defs. */
-    private static void stubReads(ControlPlaneClient m, ListCoreRuntimesResponseEx listing, String accessEndpoint) {
-        when(m.invoke(any(ListCoreRuntimesRequest.class), eq(ListCoreRuntimesMeta.listCoreRuntimes)))
-                .thenReturn(listing);
+    /** The list lookup goes through the generated invoker + invoke(operation, invoker). */
+    @SuppressWarnings("unchecked")
+    private static void stubList(AgentArtsClient api, ControlPlaneClient m, ListCoreRuntimesResponse listing) {
+        SyncInvoker<ListCoreRuntimesRequest, ListCoreRuntimesResponse> invoker = mock(SyncInvoker.class);
+        when(api.listCoreRuntimesInvoker(any(ListCoreRuntimesRequest.class))).thenReturn(invoker);
+        when(m.invoke(eq("ListCoreRuntimes"), any(SyncInvoker.class))).thenReturn(listing);
+    }
+
+    /** The mocked generated client handed to the ControlPlaneClient under test. */
+    private static AgentArtsClient api() {
+        return mock(AgentArtsClient.class);
+    }
+
+    /** The endpoint read goes through ControlPlaneClient.invoke(request, meta); stub the req def. */
+    private static void stubReads(AgentArtsClient api, ControlPlaneClient m, ListCoreRuntimesResponse listing,
+                                  String accessEndpoint) {
+        when(m.getSyncClient()).thenReturn(api);
+        stubList(api, m, listing);
         when(m.invoke(any(ShowCoreRuntimeRequest.class),
                 eq(CoreRuntimeAccessEndpointMeta.showCoreRuntimeAccessEndpoint)))
                 .thenReturn(endpointResponse(accessEndpoint));
@@ -163,7 +181,7 @@ class RuntimeResolverControlPlaneTest {
         RuntimeClient client;
         ControlPlaneClient m;
         try (MockedConstruction<ControlPlaneClient> mocked = Mockito.mockConstruction(
-                ControlPlaneClient.class, (mm, ctx) -> stubReads(mm, listing(), ENDPOINT))) {
+                ControlPlaneClient.class, (mm, ctx) -> stubReads(api(), mm, listing(), ENDPOINT))) {
             client = RuntimeResolver.resolve(NAME, REGION, true, "bearer-token");
             m = mocked.constructed().get(0);
         }
@@ -172,8 +190,7 @@ class RuntimeResolverControlPlaneTest {
         assertEquals(ENDPOINT, dataEndpointOf(client));
         assertEquals("", stdout());
         assertEquals("", stderr());
-        verify(m, never()).invoke(any(ListCoreRuntimesRequest.class),
-                eq(ListCoreRuntimesMeta.listCoreRuntimes));
+        verify(m.getSyncClient(), never()).listCoreRuntimesInvoker(any(ListCoreRuntimesRequest.class));
 
         ArgumentCaptor<ShowCoreRuntimeRequest> captor = ArgumentCaptor.forClass(ShowCoreRuntimeRequest.class);
         verify(m).invoke(captor.capture(),
@@ -189,7 +206,7 @@ class RuntimeResolverControlPlaneTest {
         RuntimeClient client;
         ControlPlaneClient m;
         try (MockedConstruction<ControlPlaneClient> mocked = Mockito.mockConstruction(
-                ControlPlaneClient.class, (mm, ctx) -> stubReads(mm, listing(item(NAME, runtimeId)), ENDPOINT))) {
+                ControlPlaneClient.class, (mm, ctx) -> stubReads(api(), mm, listing(item(NAME, runtimeId)), ENDPOINT))) {
             client = RuntimeResolver.resolve(NAME, REGION, true, "bearer-token");
             m = mocked.constructed().get(0);
         }
@@ -197,7 +214,7 @@ class RuntimeResolverControlPlaneTest {
         assertEquals(ENDPOINT, dataEndpointOf(client));
 
         ArgumentCaptor<ListCoreRuntimesRequest> listCaptor = ArgumentCaptor.forClass(ListCoreRuntimesRequest.class);
-        verify(m).invoke(listCaptor.capture(), eq(ListCoreRuntimesMeta.listCoreRuntimes));
+        verify(m.getSyncClient()).listCoreRuntimesInvoker(listCaptor.capture());
         assertEquals(NAME, listCaptor.getValue().getName());
         assertEquals(1, listCaptor.getValue().getOffset());
         assertEquals(10, listCaptor.getValue().getLimit());
@@ -216,14 +233,14 @@ class RuntimeResolverControlPlaneTest {
         RuntimeClient client;
         ControlPlaneClient m;
         try (MockedConstruction<ControlPlaneClient> mocked = Mockito.mockConstruction(
-                ControlPlaneClient.class, (mm, ctx) -> stubReads(mm, listing(item(NAME, runtimeId)), ENDPOINT))) {
+                ControlPlaneClient.class, (mm, ctx) -> stubReads(api(), mm, listing(item(NAME, runtimeId)), ENDPOINT))) {
             client = RuntimeResolver.resolve(null, REGION, true, "bearer-token");
             m = mocked.constructed().get(0);
         }
 
         assertEquals(ENDPOINT, dataEndpointOf(client));
         ArgumentCaptor<ListCoreRuntimesRequest> captor = ArgumentCaptor.forClass(ListCoreRuntimesRequest.class);
-        verify(m).invoke(captor.capture(), eq(ListCoreRuntimesMeta.listCoreRuntimes));
+        verify(m.getSyncClient()).listCoreRuntimesInvoker(captor.capture());
         assertEquals(NAME, captor.getValue().getName());
     }
 
@@ -235,7 +252,7 @@ class RuntimeResolverControlPlaneTest {
         ControlPlaneClient m;
         try (MockedConstruction<ControlPlaneClient> mocked = Mockito.mockConstruction(
                 ControlPlaneClient.class,
-                (mm, ctx) -> stubReads(mm, listing(item(NAME + "-canary", UUID.randomUUID()), item(NAME, wanted)),
+                (mm, ctx) -> stubReads(api(), mm, listing(item(NAME + "-canary", UUID.randomUUID()), item(NAME, wanted)),
                         ENDPOINT))) {
             RuntimeResolver.resolve(NAME, REGION, true, "bearer-token");
             m = mocked.constructed().get(0);
@@ -252,7 +269,7 @@ class RuntimeResolverControlPlaneTest {
         writeConfig(null);
         ControlPlaneClient m;
         try (MockedConstruction<ControlPlaneClient> mocked = Mockito.mockConstruction(
-                ControlPlaneClient.class, (mm, ctx) -> stubReads(mm, listing(), ENDPOINT))) {
+                ControlPlaneClient.class, (mm, ctx) -> stubReads(api(), mm, listing(), ENDPOINT))) {
             IllegalStateException thrown = assertThrows(IllegalStateException.class,
                     () -> RuntimeResolver.resolve(NAME, REGION, true, "bearer-token"));
             assertEquals(NO_ENDPOINT_MESSAGE, thrown.getMessage());
@@ -269,7 +286,7 @@ class RuntimeResolverControlPlaneTest {
     void nullItemsKeepsTheSameFailureMessage() {
         writeConfig(null);
         try (MockedConstruction<ControlPlaneClient> mocked = Mockito.mockConstruction(
-                ControlPlaneClient.class, (mm, ctx) -> stubReads(mm, new ListCoreRuntimesResponseEx(), ENDPOINT))) {
+                ControlPlaneClient.class, (mm, ctx) -> stubReads(api(), mm, new ListCoreRuntimesResponse(), ENDPOINT))) {
             IllegalStateException thrown = assertThrows(IllegalStateException.class,
                     () -> RuntimeResolver.resolve(NAME, REGION, true, "bearer-token"));
             assertEquals(NO_ENDPOINT_MESSAGE, thrown.getMessage());
@@ -293,7 +310,7 @@ class RuntimeResolverControlPlaneTest {
     void blankAccessEndpointKeepsTheSameFailureMessage() {
         writeConfig(UUID.randomUUID().toString());
         try (MockedConstruction<ControlPlaneClient> mocked = Mockito.mockConstruction(
-                ControlPlaneClient.class, (mm, ctx) -> stubReads(mm, listing(), ""))) {
+                ControlPlaneClient.class, (mm, ctx) -> stubReads(api(), mm, listing(), ""))) {
             IllegalStateException thrown = assertThrows(IllegalStateException.class,
                     () -> RuntimeResolver.resolve(NAME, REGION, true, "bearer-token"));
             assertEquals(NO_ENDPOINT_MESSAGE, thrown.getMessage());

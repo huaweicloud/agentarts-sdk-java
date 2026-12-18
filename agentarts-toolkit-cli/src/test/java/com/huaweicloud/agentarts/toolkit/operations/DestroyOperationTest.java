@@ -1,13 +1,12 @@
 package com.huaweicloud.agentarts.toolkit.operations;
 
 import com.huaweicloud.agentarts.sdk.controlplane.ControlPlaneClient;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreRunAgentRuntimeBasicEx;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.ListCoreRuntimesMeta;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.ListCoreRuntimesResponseEx;
 import com.huaweicloud.sdk.agentarts.v1.AgentArtsClient;
+import com.huaweicloud.sdk.agentarts.v1.model.CoreRunAgentRuntimeBasic;
 import com.huaweicloud.sdk.agentarts.v1.model.DeleteCoreRuntimeRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.DeleteCoreRuntimeResponse;
 import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimesRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimesResponse;
 import com.huaweicloud.sdk.core.invoker.SyncInvoker;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -36,13 +35,13 @@ import static org.mockito.Mockito.when;
  * Golden-output regression for the destroy command after moving it to the
  * management-plane client built on the generated AgentArts SDK.
  *
- * <p>Asserts stdout/stderr text and return values are unchanged versus the previous implementation
- * implementation. The generated client is mocked, so no network access occurs. The list lookup
- * goes through the temporary U6 supplement's {@code HttpRequestDef}, now routed via
- * {@code ControlPlaneClient.invoke(request, meta)} (which applies retry and failure logging on the
- * shared HcClient); the delete goes through the generated {@code deleteCoreRuntimeInvoker} wrapped
- * by {@code ControlPlaneClient.invoke(operation, invoker)}. Both helper entry points are stubbed on
- * the mocked ControlPlaneClient.</p>
+ * <p>Asserts stdout/stderr text and return values are unchanged versus the previous implementation.
+ * The generated client is mocked, so no network access occurs. The list lookup
+ * goes through the generated {@code listCoreRuntimes} invoker (upstream 3.1.227 types
+ * {@code workload_identity_urn} as a string), and the delete goes through the generated
+ * {@code deleteCoreRuntimeInvoker}; both are routed via
+ * {@code ControlPlaneClient.invoke(operation, invoker)}, which applies retry and failure logging on
+ * the shared HcClient. The generated client and the helper are stubbed on the mocks.</p>
  */
 class DestroyOperationTest {
 
@@ -77,18 +76,20 @@ class DestroyOperationTest {
         return err.toString(StandardCharsets.UTF_8).replace("\r\n", "\n");
     }
 
-    private static CoreRunAgentRuntimeBasicEx item(String name, UUID id) {
-        return new CoreRunAgentRuntimeBasicEx().withId(id).withName(name);
+    private static CoreRunAgentRuntimeBasic item(String name, UUID id) {
+        return new CoreRunAgentRuntimeBasic().withId(id).withName(name);
     }
 
-    private static ListCoreRuntimesResponseEx listing(CoreRunAgentRuntimeBasicEx... items) {
-        return new ListCoreRuntimesResponseEx().withItems(List.of(items)).withTotal(items.length);
+    private static ListCoreRuntimesResponse listing(CoreRunAgentRuntimeBasic... items) {
+        return new ListCoreRuntimesResponse().withItems(List.of(items)).withTotal(items.length);
     }
 
-    /** The list lookup is routed through ControlPlaneClient.invoke(request, meta). */
-    private static void stubList(ControlPlaneClient m, ListCoreRuntimesResponseEx response) {
-        when(m.invoke(any(ListCoreRuntimesRequest.class), eq(ListCoreRuntimesMeta.listCoreRuntimes)))
-                .thenReturn(response);
+    /** The list lookup goes through the generated invoker + invoke(operation, invoker). */
+    @SuppressWarnings("unchecked")
+    private static void stubList(AgentArtsClient api, ControlPlaneClient m, ListCoreRuntimesResponse response) {
+        SyncInvoker<ListCoreRuntimesRequest, ListCoreRuntimesResponse> invoker = mock(SyncInvoker.class);
+        when(api.listCoreRuntimesInvoker(any(ListCoreRuntimesRequest.class))).thenReturn(invoker);
+        when(m.invoke(eq("ListCoreRuntimes"), any(SyncInvoker.class))).thenReturn(response);
     }
 
     /** The delete is routed through the generated invoker + ControlPlaneClient.invoke(operation, invoker). */
@@ -108,7 +109,7 @@ class DestroyOperationTest {
         try (MockedConstruction<ControlPlaneClient> ignored = Mockito.mockConstruction(
                 ControlPlaneClient.class, (m, ctx) -> {
                     when(m.getSyncClient()).thenReturn(api);
-                    stubList(m, listing(item(NAME, id)));
+                    stubList(api, m, listing(item(NAME, id)));
                     stubDelete(m, api);
                 })) {
             result = DestroyOperation.destroyAgent(NAME, REGION, false);
@@ -130,7 +131,7 @@ class DestroyOperationTest {
         try (MockedConstruction<ControlPlaneClient> ignored = Mockito.mockConstruction(
                 ControlPlaneClient.class, (m, ctx) -> {
                     when(m.getSyncClient()).thenReturn(api);
-                    stubList(m, listing());
+                    stubList(api, m, listing());
                 })) {
             result = DestroyOperation.destroyAgent(NAME, REGION, false);
         }
@@ -148,7 +149,7 @@ class DestroyOperationTest {
         try (MockedConstruction<ControlPlaneClient> ignored = Mockito.mockConstruction(
                 ControlPlaneClient.class, (m, ctx) -> {
                     when(m.getSyncClient()).thenReturn(api);
-                    stubList(m, listing(item(NAME + "-canary", UUID.randomUUID()), item(NAME, wanted)));
+                    stubList(api, m, listing(item(NAME + "-canary", UUID.randomUUID()), item(NAME, wanted)));
                     stubDelete(m, api);
                 })) {
             DestroyOperation.destroyAgent(NAME, REGION, false);
@@ -166,12 +167,11 @@ class DestroyOperationTest {
         try (MockedConstruction<ControlPlaneClient> mocked = Mockito.mockConstruction(
                 ControlPlaneClient.class, (m, ctx) -> {
                     when(m.getSyncClient()).thenReturn(api);
-                    stubList(m, listing());
+                    stubList(api, m, listing());
                 })) {
             DestroyOperation.destroyAgent(NAME, REGION, false);
-            ControlPlaneClient m = mocked.constructed().get(0);
             ArgumentCaptor<ListCoreRuntimesRequest> captor = ArgumentCaptor.forClass(ListCoreRuntimesRequest.class);
-            verify(m).invoke(captor.capture(), eq(ListCoreRuntimesMeta.listCoreRuntimes));
+            verify(api).listCoreRuntimesInvoker(captor.capture());
             assertEquals(NAME, captor.getValue().getName());
             assertEquals(1, captor.getValue().getOffset());
             assertEquals(10, captor.getValue().getLimit());
@@ -188,7 +188,7 @@ class DestroyOperationTest {
         try (MockedConstruction<ControlPlaneClient> ignored = Mockito.mockConstruction(
                 ControlPlaneClient.class, (m, ctx) -> {
                     when(m.getSyncClient()).thenReturn(api);
-                    stubList(m, listing(item(NAME, UUID.randomUUID())));
+                    stubList(api, m, listing(item(NAME, UUID.randomUUID())));
                     when(m.invoke(eq("DeleteCoreRuntime"), any(SyncInvoker.class)))
                             .thenThrow(new RuntimeException("boom"));
                 })) {

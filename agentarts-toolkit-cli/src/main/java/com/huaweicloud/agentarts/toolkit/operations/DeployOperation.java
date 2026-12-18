@@ -2,16 +2,9 @@ package com.huaweicloud.agentarts.toolkit.operations;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.huaweicloud.agentarts.sdk.controlplane.ControlPlaneClient;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreRunAgentRuntimeBasicEx;
 import com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreRunIdentityCreateReqBodyEx;
 import com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreRunInvokeConfigEx;
 import com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreRunOutboundNetworkEx;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.CreateCoreRuntimeMeta;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.CreateCoreRuntimeResponseEx;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.ListCoreRuntimesMeta;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.ListCoreRuntimesResponseEx;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.UpdateCoreRuntimeMeta;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.UpdateCoreRuntimeResponseEx;
 import com.huaweicloud.agentarts.sdk.core.Constants;
 import com.huaweicloud.agentarts.sdk.core.config.AgentArtsConfig;
 import com.huaweicloud.agentarts.sdk.core.config.AgentArtsConfigList;
@@ -22,6 +15,7 @@ import com.huaweicloud.agentarts.sdk.core.util.HostArch;
 import com.huaweicloud.agentarts.sdk.core.util.JsonUtils;
 import com.huaweicloud.agentarts.sdk.service.runtime.model.CreateAgentRequest;
 import com.huaweicloud.agentarts.sdk.service.swr.SWRServiceClient;
+import com.huaweicloud.sdk.agentarts.v1.model.CoreRunAgentRuntimeBasic;
 import com.huaweicloud.sdk.agentarts.v1.model.CoreRunArtifactSource;
 import com.huaweicloud.sdk.agentarts.v1.model.CoreRunEnvironmentVariable;
 import com.huaweicloud.sdk.agentarts.v1.model.CoreRunFileTransferConfig;
@@ -33,10 +27,13 @@ import com.huaweicloud.sdk.agentarts.v1.model.CoreRunTagItem;
 import com.huaweicloud.sdk.agentarts.v1.model.CoreRunVpcConfig;
 import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreRuntimeRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreRuntimeRequestBody;
+import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreRuntimeResponse;
 import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimesRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ListCoreRuntimesResponse;
 import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreRunInvokeConfig;
 import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreRuntimeRequestBody;
 import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreRuntimeRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreRuntimeResponse;
 
 import java.io.File;
 import java.nio.file.Files;
@@ -181,7 +178,7 @@ public class DeployOperation {
         // platform (an update cannot change it), and the result is reused by the
         // create-or-update step below.
         ControlPlaneClient control = new ControlPlaneClient(region, !verifySsl);
-        CoreRunAgentRuntimeBasicEx existing;
+        CoreRunAgentRuntimeBasic existing;
         try {
             existing = findByName(control, actualAgentName);
         } catch (Exception e) {
@@ -293,25 +290,23 @@ public class DeployOperation {
      * <p>Migrated off the hand-written {@code RuntimeClient}: the create-or-update decision
      * (find-by-name → update-by-id, else create) and the failure output are unchanged, but the calls
      * now go to {@code CreateCoreRuntime}/{@code UpdateCoreRuntime} through {@link ControlPlaneClient}
-     * on the shared {@code HcClient}, using the temporary supplement request definitions
-     * {@link CreateCoreRuntimeMeta} / {@link UpdateCoreRuntimeMeta}.</p>
+     * on the generated {@code AgentArtsClient} invokers, which apply retry and failure logging on the
+     * shared {@code HcClient}.</p>
      *
      * <p>Fields upstream has not released yet are carried by the temporary supplements
-     * ({@link CoreRunInvokeConfigEx}) so {@code url_match_type},
-     * {@code file_transfer_config}, {@code network_config} and {@code agent_gateway_id} are not
-     * silently dropped. Placeholder blocks the service rejects are handled by
-     * {@link CoreRunIdentityCreateReqBodyEx} and {@link CoreRunOutboundNetworkEx} at serialization
-     * time. The runtime lookup uses {@link ListCoreRuntimesResponseEx} and the create/update calls use
-     * {@link CreateCoreRuntimeResponseEx} / {@link UpdateCoreRuntimeResponseEx} because upstream types
-     * {@code workload_identity_urn} as UUID while the service returns a URN — without them the runtime
-     * is created server-side but deploy still fails while reading the response. They all still travel
-     * through {@code ControlPlaneClient}; drop them once the generated models catch up.</p>
+     * ({@link CoreRunInvokeConfigEx}) so {@code url_match_type} is not silently dropped.
+     * Placeholder blocks the service rejects are handled by {@link CoreRunIdentityCreateReqBodyEx}
+     * and {@link CoreRunOutboundNetworkEx} at serialization time. The runtime lookup reads the
+     * generated {@code ListCoreRuntimesResponse} and the create/update calls read the generated
+     * {@code CreateCoreRuntimeResponse} / {@code UpdateCoreRuntimeResponse} directly: upstream 3.1.227
+     * types {@code workload_identity_urn} as a string, so the generated responses deserialize the URN
+     * the service returns.</p>
      *
      * @param existing the runtime found by name beforehand ({@code null} to create), looked up by the
      *                 caller before the image is built so its architecture can decide the platform
      * @return the runtime id, or {@code null} when the call failed (already reported on stderr)
      */
-    static String createAgentartsRuntime(ControlPlaneClient control, CoreRunAgentRuntimeBasicEx existing,
+    static String createAgentartsRuntime(ControlPlaneClient control, CoreRunAgentRuntimeBasic existing,
                                          String agentName, String swrImage, RuntimeConfig runtimeCfg,
                                          String description) {
         try {
@@ -319,17 +314,17 @@ public class DeployOperation {
 
             UUID runtimeId;
             if (existing != null) {
-                UpdateCoreRuntimeResponseEx response = control.invoke(
-                        new UpdateCoreRuntimeRequest()
-                                .withRuntimeId(existing.getId())
-                                .withBody(toUpdateBody(payload)),
-                        UpdateCoreRuntimeMeta.updateCoreRuntime);
+                UpdateCoreRuntimeResponse response = control.invoke("UpdateCoreRuntime",
+                        control.getSyncClient().updateCoreRuntimeInvoker(
+                                new UpdateCoreRuntimeRequest()
+                                        .withRuntimeId(existing.getId())
+                                        .withBody(toUpdateBody(payload))));
                 runtimeId = response.getId();
             } else {
                 payload.withName(agentName);
-                CreateCoreRuntimeResponseEx response = control.invoke(
-                        new CreateCoreRuntimeRequest().withBody(toCreateBody(payload)),
-                        CreateCoreRuntimeMeta.createCoreRuntime);
+                CreateCoreRuntimeResponse response = control.invoke("CreateCoreRuntime",
+                        control.getSyncClient().createCoreRuntimeInvoker(
+                                new CreateCoreRuntimeRequest().withBody(toCreateBody(payload))));
                 runtimeId = response.getId();
             }
             return runtimeId != null ? runtimeId.toString() : null;
@@ -342,21 +337,19 @@ public class DeployOperation {
     /**
      * Mirrors the migrated {@link DestroyOperation} lookup: same paging window, exact-name match.
      *
-     * <p>The list call goes through the temporary U6 supplement on the shared HcClient: the
-     * generated item types {@code workload_identity_urn} as UUID, which fails deserialization for
-     * every existing runtime. Delete the supplement and call {@code listCoreRuntimes} once
-     * upstream fixes the type.</p>
+     * <p>The list call goes through the generated {@code listCoreRuntimes} invoker on the shared
+     * HcClient: upstream 3.1.227 types {@code workload_identity_urn} as a string, so the generated
+     * items deserialize for every existing runtime.</p>
      */
-    private static CoreRunAgentRuntimeBasicEx findByName(ControlPlaneClient control, String name) {
-        ListCoreRuntimesResponseEx response = control.invoke(
-                new ListCoreRuntimesRequest().withName(name)
+    private static CoreRunAgentRuntimeBasic findByName(ControlPlaneClient control, String name) {
+        ListCoreRuntimesResponse response = control.invoke("ListCoreRuntimes",
+                control.getSyncClient().listCoreRuntimesInvoker(new ListCoreRuntimesRequest().withName(name)
                         .withMatchType(ListCoreRuntimesRequest.MatchTypeEnum.EXACT)
-                        .withOffset(1).withLimit(10),
-                ListCoreRuntimesMeta.listCoreRuntimes);
+                        .withOffset(1).withLimit(10)));
         if (response.getItems() == null) {
             return null;
         }
-        for (CoreRunAgentRuntimeBasicEx item : response.getItems()) {
+        for (CoreRunAgentRuntimeBasic item : response.getItems()) {
             if (name.equals(item.getName())) {
                 return item;
             }
@@ -365,7 +358,7 @@ public class DeployOperation {
     }
 
     /** Architecture of an existing runtime (normalized), or {@code null} when it is not reported. */
-    static String existingRuntimeArch(CoreRunAgentRuntimeBasicEx existing) {
+    static String existingRuntimeArch(CoreRunAgentRuntimeBasic existing) {
         return (existing == null || existing.getArch() == null) ? null
                 : HostArch.normalizeArch(existing.getArch().getValue());
     }

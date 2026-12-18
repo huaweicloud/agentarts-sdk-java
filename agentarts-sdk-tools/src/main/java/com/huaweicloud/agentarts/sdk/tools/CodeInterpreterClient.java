@@ -105,7 +105,9 @@ public class CodeInterpreterClient implements AutoCloseable {
             }
             boolean useAkSk = "IAM".equals(authType);
             RequestConfig config = RequestConfig.builder().baseUrl(endpoint).verifySsl(verifySsl).build();
-            dataClient = new BaseHttpClient(config, useAkSk, SignMode.SDK_HMAC_SHA256, region);
+            // IAM data-plane calls are V11-signed (same as the Python SDK and RuntimeClient).
+            dataClient = new BaseHttpClient(config, useAkSk,
+                    useAkSk ? SignMode.V11_HMAC_SHA256 : SignMode.SDK_HMAC_SHA256, region);
             if (!useAkSk) {
                 String key = System.getenv("HUAWEICLOUD_SDK_CODE_INTERPRETER_API_KEY");
                 if (com.huaweicloud.agentarts.sdk.core.util.JsonUtils.isNotBlank(key)) {

@@ -622,32 +622,45 @@ ListCoreRuntimesResponse resp = future.join();
 > 存量方法，后续不再更新，计划下线。建议改用新方法，请参见[管理面方法调用](#管理面方法调用)。
 
 ```java
-// 创建 Agent（仅必填参数）
-AgentInfo agent = runtimeClient.createAgent("my-agent", "my agent description");
+// 创建 Agent（最小可调用参数：name + artifactSource + identityConfiguration）
+// 只传 name/description 会返回 400：Artifact source cannot be null
+AgentInfo agent = runtimeClient.createAgent(
+    new CreateAgentRequest()
+        .withName("my-agent")
+        .withDescription("my agent description")
+        .withArtifactSource(Map.of(
+            "url", "swr.cn-southwest-2.myhuaweicloud.com/<org>/<repo>:<tag>"))
+        .withIdentityConfiguration(Map.of("authorizer_type", "IAM")));
 String agentId = agent.getId();
 
 // 创建 Agent（完整参数，用 CreateAgentRequest 构造）
 CreateAgentRequest req = new CreateAgentRequest()
     .withName("my-agent")
     .withDescription("description")
-    .withArtifactSource(artifactSourceConfig)      // Map: 制品源配置（可省略）
-    .withIdentityConfiguration(identityConfig)     // Map: 身份配置（可省略）
-    .withInvokeConfig(invokeConfig)                // Map: 调用配置（可省略）
-    .withNetworkConfig(networkConfig)              // Map: 网络配置（可省略）
-    .withObservability(observabilityConfig)        // Map: 可观测性配置（可省略）
-    .withExecutionAgencyName("agency-name")        // 执行 Agency（可省略）
-    .withAgentGatewayId("gateway-id")              // Agent 网关 ID（可省略）
-    .withEnvironmentVariables(envVars)             // List<Map<String,String>>: 环境变量（可省略）
-    .withTags(tagsConfig);                         // List<Map<String,String>>: 标签（可省略）
+    .withArtifactSource(artifactSourceConfig)      // 必填，Map: 制品源（镜像地址）
+    .withIdentityConfiguration(identityConfig)     // 必填，Map: 身份配置（如 authorizer_type=IAM）
+    .withInvokeConfig(invokeConfig)                // 可选，Map: 调用配置（端口/协议等，服务端有默认）
+    .withNetworkConfig(networkConfig)              // 可选，Map: 网络配置（如 network_mode=PUBLIC）
+    .withObservability(observabilityConfig)        // 可选，Map: 可观测性配置
+    .withExecutionAgencyName("agency-name")        // 可选，执行 Agency
+    .withAgentGatewayId("gateway-id")              // 可选，Agent 网关 ID
+    .withEnvironmentVariables(envVars)             // 可选，List<Map<String,String>>: 环境变量
+    .withTags(tagsConfig);                         // 可选，List<Map<String,String>>: 标签
 agent = runtimeClient.createAgent(req);
 
 // 更新 Agent
 AgentInfo updated = runtimeClient.updateAgent(agentId,
     new UpdateAgentRequest().withDescription("updated description"));
 
-// 创建或更新（先按名称查找，存在则更新，不存在则创建）
+// 创建或更新（先按名称查找，存在则更新，不存在则创建；
+// 走创建分支时同样需要 artifactSource 与 identityConfiguration）
 agent = runtimeClient.createOrUpdateAgent("my-agent",
-    new CreateAgentRequest().withDescription("description"));
+    new CreateAgentRequest()
+        .withName("my-agent")
+        .withDescription("description")
+        .withArtifactSource(Map.of(
+            "url", "swr.cn-southwest-2.myhuaweicloud.com/<org>/<repo>:<tag>"))
+        .withIdentityConfiguration(Map.of("authorizer_type", "IAM")));
 
 // 列出 Agent（分页）
 AgentListResponse resp = runtimeClient.getAgents("name-filter", 1, 10);

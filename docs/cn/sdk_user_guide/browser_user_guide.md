@@ -274,21 +274,24 @@ if (resp.getItems() != null) {
 配置文件的详情查询与删除通过请求类的配置文件 ID 参数指定，该参数为 header 参数（`X-Hw-Agentarts-Browser-Profile-Id`），对应的设置方法以实际发布的请求类为准：
 
 ```java
+import java.util.UUID;
+
 import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreBrowserProfileRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreBrowserProfileResponse;
 
-ShowCoreBrowserProfileRequest req = new ShowCoreBrowserProfileRequest();
-// 设置配置文件 ID（header 参数 X-Hw-Agentarts-Browser-Profile-Id）
+ShowCoreBrowserProfileRequest req = new ShowCoreBrowserProfileRequest()
+        .withProfileId(UUID.fromString("your_profile_id"));
+// profileId 对应 header 参数 X-Hw-Agentarts-Browser-Profile-Id
 ShowCoreBrowserProfileResponse resp = cp.getSyncClient().showCoreBrowserProfile(req);
-// 详情内容在响应的 body 字段中
-System.out.println(resp.getBody().getId() + " " + resp.getBody().getName());
+// 3.1.227 起详情字段直接声明在响应类上
+System.out.println(resp.getId() + " " + resp.getName());
 ```
 
 删除配置文件使用 `deleteCoreBrowserProfile`，请求参数相同。配置文件当前不提供更新方法。
 
 ### 配置文件标签
 
-配置文件标签方法与浏览器标签方法一一对应，调用方式相同，将请求类替换为上表中对应的配置文件标签类即可，资源 ID 参数为配置文件 ID（header 参数 `X-Hw-Agentarts-Browser-Profile-Id`）。
+配置文件标签方法与浏览器标签方法一一对应，调用方式相同，将请求类替换为上表中对应的配置文件标签类即可，配置文件 ID 的字段为 `profileId`（对应 header 参数 `X-Hw-Agentarts-Browser-Profile-Id`）。
 
 ### 会话管理
 
@@ -316,12 +319,15 @@ if (resp.getItems() != null) {
 **获取会话详情**
 
 ```java
+import java.util.UUID;
+
 import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreBrowserSessionRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreBrowserSessionResponse;
 
 ShowCoreBrowserSessionRequest req = new ShowCoreBrowserSessionRequest()
-        .withBrowserId("your_browser_id");
-// 设置会话 ID（header 参数 X-HW-AgentArts-Code-Interpreter-Session-Id）
+        .withBrowserId("your_browser_id")
+        .withSessionId(UUID.fromString("your_session_id"));
+// sessionId 对应 header 参数 X-HW-AgentArts-Code-Interpreter-Session-Id
 ShowCoreBrowserSessionResponse resp = cp.getSyncClient().showCoreBrowserSession(req);
 System.out.println(resp.getSessionId() + " " + resp.getStatus());
 ```
@@ -331,11 +337,14 @@ System.out.println(resp.getSessionId() + " " + resp.getStatus());
 **终止会话**
 
 ```java
+import java.util.UUID;
+
 import com.huaweicloud.sdk.agentarts.v1.model.StopCoreBrowserSessionRequest;
 
 StopCoreBrowserSessionRequest req = new StopCoreBrowserSessionRequest()
-        .withBrowserId("your_browser_id");
-// 设置会话 ID（header 参数 X-HW-AgentArts-Code-Interpreter-Session-Id）
+        .withBrowserId("your_browser_id")
+        .withSessionId(UUID.fromString("your_session_id"));
+// sessionId 对应 header 参数 X-HW-AgentArts-Code-Interpreter-Session-Id
 cp.getSyncClient().stopCoreBrowserSession(req);
 ```
 

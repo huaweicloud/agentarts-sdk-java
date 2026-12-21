@@ -624,12 +624,13 @@ ListCoreRuntimesResponse resp = future.join();
 ```java
 // 创建 Agent（最小可调用参数：name + artifactSource + identityConfiguration）
 // 只传 name/description 会返回 400：Artifact source cannot be null
+// 镜像地址需为有效 URL 格式；含尖括号的占位符会被服务端拒绝：Image URL must be a valid URL format
 AgentInfo agent = runtimeClient.createAgent(
     new CreateAgentRequest()
         .withName("my-agent")
         .withDescription("my agent description")
         .withArtifactSource(Map.of(
-            "url", "swr.cn-southwest-2.myhuaweicloud.com/<org>/<repo>:<tag>"))
+            "url", "swr.cn-southwest-2.myhuaweicloud.com/my-org/my-repo:latest"))   // 替换为你的镜像地址
         .withIdentityConfiguration(Map.of("authorizer_type", "IAM")));
 String agentId = agent.getId();
 
@@ -659,7 +660,7 @@ agent = runtimeClient.createOrUpdateAgent("my-agent",
         .withName("my-agent")
         .withDescription("description")
         .withArtifactSource(Map.of(
-            "url", "swr.cn-southwest-2.myhuaweicloud.com/<org>/<repo>:<tag>"))
+            "url", "swr.cn-southwest-2.myhuaweicloud.com/my-org/my-repo:latest"))   // 替换为你的镜像地址
         .withIdentityConfiguration(Map.of("authorizer_type", "IAM")));
 
 // 列出 Agent（分页）

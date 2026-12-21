@@ -167,7 +167,7 @@ CreateCoreSpaceResponse space = cp.getSyncClient().createCoreSpace(
                 .withApiKeyId(key.getId())
                 .withNetworkAccess(new CreateCoreSpaceNetworkRequestBody()
                         .withPublicAccessEnable(true))));
-System.out.println(space.getBody().getId() + " " + key.getApiKey());
+System.out.println(space.getId() + " " + key.getApiKey());
 ```
 
 **表2** 记忆空间管理方法请求与响应类
@@ -200,7 +200,7 @@ ControlPlaneClient cp = new ControlPlaneClient("cn-southwest-2");
 CreateCoreSpaceResponse resp = cp.getSyncClient().createCoreSpace(
         new CreateCoreSpaceRequest().withBody(new CreateCoreSpaceRequestBody()
                 .withName("your_space_name")));
-UUID spaceId = resp.getBody().getId();
+UUID spaceId = resp.getId();
 System.out.println(spaceId);
 ```
 
@@ -232,7 +232,7 @@ import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreSpaceRequestBody;
 
 ShowCoreSpaceResponse detail = cp.getSyncClient().showCoreSpace(
         new ShowCoreSpaceRequest().withSpaceId(spaceId));
-System.out.println(detail.getBody().getStatus());
+System.out.println(detail.getStatus());
 
 cp.getSyncClient().updateCoreSpace(
         new UpdateCoreSpaceRequest()
@@ -254,9 +254,9 @@ import com.huaweicloud.sdk.agentarts.v1.model.MemoryRecord;
 
 ListCoreSpaceMemoriesResponse resp = cp.getSyncClient().listCoreSpaceMemories(
         new ListCoreSpaceMemoriesRequest().withSpaceId(spaceId).withLimit(10));
-System.out.println(resp.getBody().getTotal());
-if (resp.getBody().getItems() != null) {
-    for (MemoryRecord item : resp.getBody().getItems()) {
+System.out.println(resp.getTotal());
+if (resp.getItems() != null) {
+    for (MemoryRecord item : resp.getItems()) {
         System.out.println(item.getId() + " " + item.getContent());
     }
 }

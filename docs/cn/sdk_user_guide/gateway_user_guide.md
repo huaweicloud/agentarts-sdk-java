@@ -151,6 +151,8 @@ cp.getSyncClient().createCoreGatewayTarget(
 
 ```java
 import com.huaweicloud.agentarts.sdk.controlplane.ControlPlaneClient;
+import com.huaweicloud.sdk.agentarts.v1.model.CoreGatewayLogDeliveryConfigurationRequestBody;
+import com.huaweicloud.sdk.agentarts.v1.model.CoreGatewayOutboundNetworkConfiguration;
 import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreGatewayRequest;
 import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreGatewayRequestBody;
 import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreGatewayResponse;
@@ -158,9 +160,20 @@ import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreGatewayResponse;
 import java.util.UUID;
 
 ControlPlaneClient cp = new ControlPlaneClient("cn-southwest-2");
+// authorizerType 为 iam 时须先创建委托（见上文等价示例），并显式提供 agencyName、
+// logDeliveryConfiguration、outboundNetworkConfiguration，否则请求会被拒绝
 CreateCoreGatewayResponse resp = cp.getSyncClient().createCoreGateway(
         new CreateCoreGatewayRequest().withBody(new CreateCoreGatewayRequestBody()
-                .withName("your_gateway_name")));
+                .withName("my-gateway")
+                .withDescription("我的网关")
+                .withProtocolType(CreateCoreGatewayRequestBody.ProtocolTypeEnum.MCP)
+                .withAuthorizerType(CreateCoreGatewayRequestBody.AuthorizerTypeEnum.IAM)
+                .withAgencyName("AgentArtsCoreGateway")
+                .withLogDeliveryConfiguration(
+                        new CoreGatewayLogDeliveryConfigurationRequestBody().withEnabled(false))
+                .withOutboundNetworkConfiguration(
+                        new CoreGatewayOutboundNetworkConfiguration()
+                                .withNetworkMode(CoreGatewayOutboundNetworkConfiguration.NetworkModeEnum.PUBLIC))));
 UUID gatewayId = resp.getGatewayId();
 System.out.println(gatewayId);
 ```

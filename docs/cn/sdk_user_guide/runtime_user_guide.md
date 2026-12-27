@@ -544,3 +544,75 @@ try (LocalRuntimeClient client = new LocalRuntimeClient(3000, "127.0.0.1", 60)) 
 | `pingAgent(sessionId)` | 带 session ID 的健康检查 |
 | `getPort()` | 获取端口 |
 | `getHost()` | 获取主机 |
+
+## AG-UI 与 Managed Chat
+
+在应用启动前挂载所需的协议。仅创建 `AgentArtsRuntimeApp` 时，原有 `/invocations`、`/ping` 和 `/ws` 保持原来的行为。部署到 AgentArts 时使用前缀匹配，客户端会自动在容器路径前加上 `/runtimes/{runtime_name}/invocations`。请将数据面地址配置为网关源地址。
+
+| 容器路径 | 客户端方法 | 返回内容 |
+|---|---|---|
+| POST /ag-ui | `invokeAgui` | 按 type 区分的事件，RUN_FINISHED 或 RUN_ERROR 结束 |
+| POST /v1/chat/completions | `invokeChat` | 发起对话或提交续答，保留 SSE 的 event、id 和 data |
+| POST /v1/chat/playground | `invokeChatPlayground` | 仅本轮生效的配置，需提供调试回调 |
+| POST /v1/chat/interrupt | `invokeChatInterrupt` | 单个 JSON 回执，省略请求体时默认为 cancel |
+| GET /v1/chat/history | `showChatHistory` | 按页读取历史，空页仍有 status 为 done 的终帧 |
+
+### 挂载服务端
+
+```java
+import com.huaweicloud.agentarts.sdk.runtime.AgentArtsRuntimeApp;
+import com.huaweicloud.agentarts.sdk.runtime.AguiAgent;
+import com.huaweicloud.agentarts.sdk.runtime.RuntimeProtocols;
+import io.vertx.ext.web.RoutingContext;
+import java.util.function.Function;
+
+class ProtocolSetup {
+    static void configure(AgentArtsRuntimeApp app,
+            Function<RoutingContext, RuntimeProtocols.Principal> authenticate,
+            RuntimeProtocols.ManagedChat adapter) {
+        var agent = new AguiAgent("orders", new AguiAgent.MemoryStorage(), (input, run) -> {
+            run.emitText("已收到请求");
+            return null;
+        });
+        agent.mount(app, authenticate, RuntimeProtocols.Context::sessionId);
+        RuntimeProtocols.mountManagedChatHttp(app, authenticate, adapter, false);
+    }
+}
+```
+
+实现 `RuntimeProtocols.ManagedChat` 接口提供对话、续答、历史和控制回调。需要 Playground 时改为实现它的子接口 `RuntimeProtocols.Playground`。回调返回的 `Execution` 可携带后台任务的完成信号，用于保持并发名额直到任务结束。参考 [路由测试](../../../agentarts-sdk-runtime/src/test/java/com/huaweicloud/agentarts/sdk/runtime/ProtocolRoutesTest.java)。
+
+### 调用客户端
+
+```java
+import com.fasterxml.jackson.databind.JsonNode;
+import com.huaweicloud.agentarts.sdk.service.runtime.RuntimeClient;
+import java.util.Map;
+import reactor.core.publisher.Flux;
+
+class OrderChat {
+    static Flux<JsonNode> query(RuntimeClient client, String runtime, String session) {
+        return client.invokeChat(runtime, session, Map.of("query", "查询订单"));
+    }
+}
+```
+
+调用方持有已配置认证与数据面地址的 `RuntimeClient`，在流结束后关闭客户端。订阅返回的 Flux 才会消费流，提前停止时取消订阅。控制接口返回 `Mono<JsonNode>`。AG-UI 流在缺少终态时报告流错误。
+
+### 接入约束
+
+- 示例中的认证函数由应用提供，应验证调用凭据并返回稳定的租户和主体。认证失败时拒绝访问。会话 ID 和用户 ID 不能代替认证。使用 IAM V11 时不要再附带 Bearer 令牌。
+- 新对话由服务端生成轮次 ID。收到 `chat.ask_user_question` 时，从 `data.request_id` 读取问题 ID，保留原 `source` 和会话。续答中的 `status` 取 `answered` 或 `skipped`。回答示例见下方。外层 SSE 的 id 可以仍是原轮次 ID。
+- 业务适配器负责验证问题归属、原子消费答案、历史持久化和中断行为。只有实现 Playground 回调时才挂载调试路由并启用进程内问题跟踪。适配器在续答时可返回所属轮次 ID，已跟踪的问题会核对该 ID。
+- 首帧或心跳前执行失败会返回 HTTP 500 和 JSON。流已开始时服务端通过 `chat.error` 结束。正常完成不会触发 Managed Chat 的取消信号，提前断开时适配器应尽快停止相关工作。
+- AG-UI 的相同请求可重放已保留的消息和状态快照。相同 runId 携带不同输入会返回 409。恢复中断时保留 threadId，使用新的 runId，并在 resume 数组中逐项回答待处理的 interruptId。
+- 默认存储在进程内。持久化存储使用应用独占的私有目录和独立密钥，不同进程不要共享同一文件。需要隔离会话时请明确设置会话范围解析函数。
+
+```json
+{
+  "request_id": "question-1",
+  "source": "permission_interrupt",
+  "status": "answered",
+  "answers": [{"selected_options": ["yes"]}]
+}
+```

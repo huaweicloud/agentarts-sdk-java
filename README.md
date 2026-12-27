@@ -19,6 +19,7 @@ AgentArts Java SDK is a comprehensive toolkit for developing, deploying, and man
 - **Memory Service** — Dual-plane client (AK/SK control plane + API Key data plane); space/session/message/memory CRUD; `MemorySession` convenience wrapper; OpenAPI "parts" format serialization; search with filters (query, topK, minScore)
 - **Code Interpreter** — Sandboxed code execution client; `CodeSession` AutoCloseable context manager; execute code/commands, upload/download files, install packages, clear context
 - **Gateway** — Gateway and target CRUD management via AK/SK signed requests (10 API methods)
+- **[AG-UI and Managed Chat](docs/cn/sdk_user_guide/runtime_user_guide.md#ag-ui-与-managed-chat)** — Optional runtime routes and Reactor clients for streaming runs, approval replies, history and interrupts
 - **Runtime Client** — Dual-plane client for agent lifecycle management: control plane (AK/SK), data plane invoke, raw NDJSON command streaming, file transfer and session lifecycle; `LocalRuntimeClient` for local development
 - **agentscope-java Integration** — stable AgentScope 1.0 API: `AgentscopeRuntimeHost`, request-scoped `AgentscopeRequestContext`, bounded `AgentscopeSessionExecutor`, `MemoryAgentStateStore` implementing `Session`, AgentTool adapters and message conversion
 - **CLI Toolkit** — Picocli-based CLI with 9 top-level commands and 30 grouped subcommands; Python-compatible `launch`, `configure`, `gateway` and concise gateway aliases remain available alongside the original Java names

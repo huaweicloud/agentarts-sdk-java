@@ -90,6 +90,21 @@ public class AgentArtsRuntimeApp {
     private final java.util.concurrent.atomic.AtomicLong taskCounter = new java.util.concurrent.atomic.AtomicLong();
     private final java.util.concurrent.atomic.AtomicInteger activeTaskCount =
             new java.util.concurrent.atomic.AtomicInteger();
+    private final List<java.util.function.Consumer<Router>> protocols = new ArrayList<>();
+
+    void registerProtocol(java.util.function.Consumer<Router> protocol) {
+        synchronized (lifecycleLock) {
+            if (httpServer != null || closed) throw new IllegalStateException("Register protocols before startup");
+            protocols.add(protocol);
+        }
+    }
+
+    Semaphore protocolSlots() { return invocationSemaphore; }
+
+    void sendProtocol(RoutingContext rc, Flux<RuntimeProtocols.Frame> frames) {
+        sendSseStream(rc, frames, null);
+    }
+
     private final Object lifecycleLock = new Object();
     private final List<AutoCloseable> managedResources = new ArrayList<>();
     private volatile HttpServer httpServer;
@@ -279,6 +294,7 @@ public class AgentArtsRuntimeApp {
         // Routes
         router.post("/invocations").handler(this::handleInvocation);
         router.get("/ping").handler(this::handlePing);
+        protocols.forEach(protocol -> protocol.accept(router));
 
         // WebSocket
         HttpServer server = vertx.createHttpServer(new HttpServerOptions());
@@ -672,7 +688,9 @@ public class AgentArtsRuntimeApp {
         @Override
         protected void hookOnNext(Object value) {
             String frame;
-            if (value instanceof String strValue) {
+            if (value instanceof RuntimeProtocols.Frame encoded) {
+                frame = encoded.wire();
+            } else if (value instanceof String strValue) {
                 frame = "data: " + strValue + "\n\n";
             } else {
                 try {
@@ -725,6 +743,10 @@ public class AgentArtsRuntimeApp {
             context.runOnContext(ignored -> {
                 HttpServerResponse response = routingContext.response();
                 if (response.ended() || response.closed()) {
+                    return;
+                }
+                if (error instanceof RuntimeProtocols.Failure failure && !response.headWritten()) {
+                    RuntimeProtocols.sendFailure(response, failure.status);
                     return;
                 }
                 try {

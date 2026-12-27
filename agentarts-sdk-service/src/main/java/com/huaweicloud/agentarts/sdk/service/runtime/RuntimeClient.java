@@ -1,6 +1,9 @@
 package com.huaweicloud.agentarts.sdk.service.runtime;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.huaweicloud.agentarts.sdk.core.util.ProtocolWire;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 import com.huaweicloud.agentarts.sdk.core.APIException;
 import com.huaweicloud.agentarts.sdk.core.Constants;
 import com.huaweicloud.agentarts.sdk.core.SignMode;
@@ -321,6 +324,91 @@ public class RuntimeClient implements AutoCloseable {
             }
             return check(result, "invoke_agent");
         }
+    }
+
+    private synchronized Mono<RequestResult> protocolRequest(String name, String session, String action,
+            Object body, Integer page, RuntimeProtocol.Options options) {
+        ProtocolWire.require(name != null && name.matches("[a-z][a-z0-9-]{0,46}[a-z0-9]"));
+        ProtocolWire.require(session != null && session.matches("[A-Za-z0-9_-]{1,64}"));
+        ProtocolWire.require(options.userId() == null || options.userId().matches("[A-Za-z0-9_-]{1,128}"));
+        String token = options.bearerToken() == null ? authToken : options.bearerToken();
+        if (signMode == SignMode.V11_HMAC_SHA256) {
+            if (JsonUtils.isNotBlank(token) || JsonUtils.isNotBlank(authToken))
+                throw new IllegalArgumentException("Conflicting IAM and Bearer credentials");
+        } else if (JsonUtils.isBlank(token)) throw new IllegalArgumentException("Missing Bearer credentials");
+        Map<String,String> headers = buildDataHeaders(session, token, options.userId());
+        boolean history = action.equals("history"), interrupt = action.equals("interrupt");
+        headers.put("Accept", interrupt ? "application/json" : "text/event-stream");
+        String suffix = action.equals("ag-ui") ? "/ag-ui" : "/v1/chat/" + action;
+        String path = "/runtimes/" + name + "/invocations" + suffix;
+        Map<String,List<String>> params = action.equals("ag-ui") ? endpointQuery(options.endpoint()) : null;
+        if (page != null) {
+            ProtocolWire.require(page >= 1 && page <= 10000);
+            params = Map.of("page_idx", List.of(page.toString()));
+        }
+        Double timeout = options.timeoutSeconds();
+        if (!history && !interrupt && timeout == null) timeout = 900.0;
+        return getDataClient().request(history ? "GET" : "POST", path, headers, body, params, timeout)
+                .doOnDiscard(RequestResult.class, RequestResult::close);
+    }
+
+    public Flux<JsonNode> showChatHistory(String name, String session, Integer page, RuntimeProtocol.Options options) {
+        return protocolRequest(name, session, "history", null, page, options)
+                .flatMapMany(r -> RuntimeProtocol.events(r, null, List.of()));
+    }
+
+    public Flux<JsonNode> showChatHistory(String name, String session, Integer page) {
+        return showChatHistory(name, session, page, RuntimeProtocol.Options.DEFAULT);
+    }
+
+    public Flux<JsonNode> showChatHistory(String name, String session) {
+        return showChatHistory(name, session, null);
+    }
+
+    public Mono<JsonNode> invokeChatInterrupt(String name, String session, Object input, RuntimeProtocol.Options options) {
+        return protocolRequest(name, session, "interrupt", input == null ? null : RuntimeProtocol.object(input),
+                null, options).map(RuntimeProtocol::interrupt);
+    }
+
+    public Mono<JsonNode> invokeChatInterrupt(String name, String session, Object input) {
+        return invokeChatInterrupt(name, session, input, RuntimeProtocol.Options.DEFAULT);
+    }
+
+    public Mono<JsonNode> invokeChatInterrupt(String name, String session) {
+        return invokeChatInterrupt(name, session, null);
+    }
+
+    public Flux<JsonNode> invokeAgui(String name, String session, Object input, RuntimeProtocol.Options options) {
+        var body = RuntimeProtocol.object(input);
+        if (!body.hasNonNull("protocolVersion")) body.put("protocolVersion", "1.0");
+        ProtocolWire.agui(body);
+        return protocolRequest(name, session, "ag-ui", body, null, options)
+                .flatMapMany(r -> RuntimeProtocol.events(r, body, List.of()));
+    }
+
+    public Flux<JsonNode> invokeAgui(String name, String session, Object input) {
+        return invokeAgui(name, session, input, RuntimeProtocol.Options.DEFAULT);
+    }
+
+    public Flux<JsonNode> invokeChat(String name, String session, Object input, RuntimeProtocol.Options options) {
+        var body = RuntimeProtocol.object(input);
+        return protocolRequest(name, session, "completions", body, null, options)
+                .flatMapMany(r -> RuntimeProtocol.events(r, null, List.of()));
+    }
+
+    public Flux<JsonNode> invokeChat(String name, String session, Object input) {
+        return invokeChat(name, session, input, RuntimeProtocol.Options.DEFAULT);
+    }
+
+    public Flux<JsonNode> invokeChatPlayground(String name, String session, Object input, RuntimeProtocol.Options options) {
+        var body = RuntimeProtocol.object(input);
+        List<String> secrets = ProtocolWire.playground(body);
+        return protocolRequest(name, session, "playground", body, null, options)
+                .flatMapMany(r -> RuntimeProtocol.events(r, null, secrets));
+    }
+
+    public Flux<JsonNode> invokeChatPlayground(String name, String session, Object input) {
+        return invokeChatPlayground(name, session, input, RuntimeProtocol.Options.DEFAULT);
     }
 
     /** Invoke an agent and return the raw response, including SSE or NDJSON streams. */

@@ -499,7 +499,7 @@ class CliModuleTest {
             cli.setOut(new PrintWriter(sw));
             cli.execute("--version");
             String output = sw.toString();
-            assertTrue(output.contains("0.1.0"));
+            assertTrue(output.contains("0.1.1"));
         }
     }
 }

@@ -28,7 +28,7 @@ import picocli.CommandLine.Option;
 @Command(
     name = "agentarts",
     mixinStandardHelpOptions = true,
-    version = "AgentArts CLI 0.1.0",
+    version = "AgentArts CLI 0.1.1",
     description = "Build, deploy and manage AI agents with Huawei Cloud capabilities.",
     subcommands = {
         InitCommand.class,

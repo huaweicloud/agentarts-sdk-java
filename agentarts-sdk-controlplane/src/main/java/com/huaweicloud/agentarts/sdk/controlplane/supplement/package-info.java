@@ -9,7 +9,7 @@
  * document these classes in user guides.</p>
  *
  * <p><b>Why this package exists.</b> The CLI management-plane migration must reuse the upstream
- * generated SDK (huaweicloud-sdk-agentarts 3.1.227) through
+ * generated SDK (huaweicloud-sdk-agentarts 3.1.228) through
  * {@link com.huaweicloud.agentarts.sdk.controlplane.ControlPlaneClient}. A handful of request
  * fields the CLI already sends are still missing from the generated models, and the generated
  * models serialize some placeholder blocks exactly in the form the service rejects. Upstream has
@@ -37,8 +37,6 @@
  *
  * <p><b>Supplements that remain</b> (all request-side):</p>
  * <ul>
- *   <li>{@link com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreRunInvokeConfigEx} — adds
- *       {@code invoke_config.url_match_type} to the create-runtime request.</li>
  *   <li>{@link com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreRunIdentityCreateReqBodyEx}
  *       — drops the unconfigured {@code custom_jwt} / {@code key_auth} placeholder blocks from
  *       {@code identity_configuration}.</li>

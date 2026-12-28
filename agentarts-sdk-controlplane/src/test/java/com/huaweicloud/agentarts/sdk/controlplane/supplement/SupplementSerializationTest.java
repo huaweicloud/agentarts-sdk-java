@@ -6,7 +6,7 @@ import com.huaweicloud.sdk.agentarts.v1.model.CoreRunApiKey;
 import com.huaweicloud.sdk.agentarts.v1.model.CoreRunAuthorizerConfiguration;
 import com.huaweicloud.sdk.agentarts.v1.model.CoreRunAuthorizerType;
 import com.huaweicloud.sdk.agentarts.v1.model.CoreRunCustomJWTAuthorizerConfiguration;
-import com.huaweicloud.sdk.agentarts.v1.model.CoreRunFileTransferConfig;
+
 import com.huaweicloud.sdk.agentarts.v1.model.CoreRunIdentityCreateReqBody;
 import com.huaweicloud.sdk.agentarts.v1.model.CoreRunInvokeConfig;
 import com.huaweicloud.sdk.agentarts.v1.model.CoreRunKeyAuthAuthorizerConfiguration;
@@ -42,8 +42,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * generated setter/parameter type is the parent. These tests run the real upstream serializer over
  * the real generated request bodies rather than assuming it.</p>
  *
- * <p>They also pin the opposite direction: the plain generated classes must NOT emit the missing
- * fields, which is what makes the supplements necessary in the first place.</p>
+ * <p>They also pin the opposite direction: the plain generated classes must NOT compensate the
+ * remaining gaps, which is what keeps the remaining supplements necessary. The create-path
+ * {@code invoke_config.url_match_type} gap closed in 3.1.228, so that supplement is gone.</p>
  *
  * <p>The generated responses the CLI reads as-is are characterised as well: no response supplement
  * remains, so explicit wire nulls and undeclared keys are accepted to be dropped by the generated
@@ -54,59 +55,17 @@ class SupplementSerializationTest {
     // ---------------------------------------------------------------- create invoke_config
 
     @Test
-    void createInvokeConfigSupplementEmitsUrlMatchType() {
-        CoreRunInvokeConfigEx ex = new CoreRunInvokeConfigEx()
-                .withUrlMatchType("ACCURATE_MATCH");
-        ex.setPort(8080);
-        ex.setProtocol(CoreRunInvokeConfig.ProtocolEnum.HTTP);
-        ex.setFileTransferConfig(new CoreRunFileTransferConfig().withEnabled(false));
+    void generatedCreateInvokeConfigEmitsUrlMatchType() {
+        // Since 3.1.228 the generated model declares url_match_type; CoreRunInvokeConfigEx was
+        // deleted and the CLI binds the generated class directly.
+        CoreRunInvokeConfig generated = new CoreRunInvokeConfig()
+                .withPort(8080)
+                .withUrlMatchType(CoreRunInvokeConfig.UrlMatchTypeEnum.ACCURATE_MATCH);
 
-        String json = JsonUtils.toJSON(ex);
+        String json = JsonUtils.toJSON(generated);
 
         assertTrue(json.contains("\"url_match_type\":\"ACCURATE_MATCH\""), json);
-        // Generated parent fields must survive unchanged.
         assertTrue(json.contains("\"port\":8080"), json);
-        assertTrue(json.contains("\"protocol\":\"HTTP\""), json);
-        assertTrue(json.contains("\"file_transfer_config\":{\"enabled\":false}"), json);
-    }
-
-    @Test
-    void createInvokeConfigSupplementEmitsUrlMatchTypeThroughParentTypedReference() {
-        // This is the shape the generated client sees: withInvokeConfig(CoreRunInvokeConfig).
-        CoreRunInvokeConfig declaredAsParent = new CoreRunInvokeConfigEx().withUrlMatchType("PREFIX_MATCH");
-
-        String json = JsonUtils.toJSON(declaredAsParent);
-
-        assertTrue(json.contains("\"url_match_type\":\"PREFIX_MATCH\""), json);
-    }
-
-    @Test
-    void createBodyCarriesUrlMatchTypeOnTheWire() {
-        CoreRunInvokeConfigEx invoke = new CoreRunInvokeConfigEx().withUrlMatchType("ACCURATE_MATCH");
-        invoke.setPort(9443);
-        CreateCoreRuntimeRequestBody body = new CreateCoreRuntimeRequestBody()
-                .withName("demo-agent")
-                .withInvokeConfig(invoke);
-
-        // HcClient.buildRequestBody serializes exactly this object (the LocationType.Body field).
-        String json = JsonUtils.toJSON(new CreateCoreRuntimeRequest().withBody(body).getBody());
-
-        assertTrue(json.contains("\"url_match_type\":\"ACCURATE_MATCH\""), json);
-        assertTrue(json.contains("\"name\":\"demo-agent\""), json);
-        assertTrue(json.contains("\"port\":9443"), json);
-    }
-
-    @Test
-    void generatedCreateInvokeConfigStillLacksUrlMatchType() {
-        CoreRunInvokeConfig generated = new CoreRunInvokeConfig().withPort(8080);
-
-        assertFalse(JsonUtils.toJSON(generated).contains("url_match_type"),
-                "upstream gap closed? delete CoreRunInvokeConfigEx and use the generated class");
-    }
-
-    @Test
-    void unsetSupplementFieldIsOmitted() {
-        assertFalse(JsonUtils.toJSON(new CoreRunInvokeConfigEx()).contains("url_match_type"));
     }
 
     // ------------------------------------------ generated responses the CLI reads as-is

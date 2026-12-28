@@ -1,7 +1,7 @@
 package com.huaweicloud.agentarts.toolkit.operations;
 
 import com.huaweicloud.agentarts.sdk.controlplane.ControlPlaneClient;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreRunInvokeConfigEx;
+import com.huaweicloud.sdk.agentarts.v1.model.CoreRunInvokeConfig;
 import com.huaweicloud.agentarts.sdk.core.config.AgentArtsConfig;
 import com.huaweicloud.agentarts.sdk.core.config.AgentArtsConfigList;
 import com.huaweicloud.agentarts.sdk.core.config.BaseConfig;
@@ -267,7 +267,8 @@ class DeployOperationControlPlaneTest {
         ArgumentCaptor<CreateCoreRuntimeRequest> captor = ArgumentCaptor.forClass(CreateCoreRuntimeRequest.class);
         verify(api).createCoreRuntimeInvoker(captor.capture());
         verify(m).invoke(eq("CreateCoreRuntime"), any(SyncInvoker.class));
-        assertInstanceOf(CoreRunInvokeConfigEx.class, captor.getValue().getBody().getInvokeConfig());
+        assertEquals(CoreRunInvokeConfig.UrlMatchTypeEnum.ACCURATE_MATCH,
+                captor.getValue().getBody().getInvokeConfig().getUrlMatchType());
 
         // Serialize exactly what HcClient.buildRequestBody serializes.
         String json = JsonUtils.toJSON(captor.getValue().getBody());

@@ -3,7 +3,6 @@ package com.huaweicloud.agentarts.toolkit.operations;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.huaweicloud.agentarts.sdk.controlplane.ControlPlaneClient;
 import com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreRunIdentityCreateReqBodyEx;
-import com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreRunInvokeConfigEx;
 import com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreRunOutboundNetworkEx;
 import com.huaweicloud.agentarts.sdk.core.Constants;
 import com.huaweicloud.agentarts.sdk.core.config.AgentArtsConfig;
@@ -293,10 +292,10 @@ public class DeployOperation {
      * on the generated {@code AgentArtsClient} invokers, which apply retry and failure logging on the
      * shared {@code HcClient}.</p>
      *
-     * <p>Fields upstream has not released yet are carried by the temporary supplements
-     * ({@link CoreRunInvokeConfigEx}) so {@code url_match_type} is not silently dropped.
-     * Placeholder blocks the service rejects are handled by {@link CoreRunIdentityCreateReqBodyEx}
-     * and {@link CoreRunOutboundNetworkEx} at serialization time. The runtime lookup reads the
+     * <p>The create path sets {@code invoke_config.url_match_type} directly on the generated
+     * {@code CoreRunInvokeConfig} (a 3.1.228 field). Placeholder blocks the service rejects are
+     * handled by {@link CoreRunIdentityCreateReqBodyEx} and {@link CoreRunOutboundNetworkEx}
+     * at serialization time. The runtime lookup reads the
      * generated {@code ListCoreRuntimesResponse} and the create/update calls read the generated
      * {@code CreateCoreRuntimeResponse} / {@code UpdateCoreRuntimeResponse} directly: upstream 3.1.227
      * types {@code workload_identity_urn} as a string, so the generated responses deserialize the URN
@@ -443,17 +442,18 @@ public class DeployOperation {
                 .withExecutionAgencyName(payload.getExecutionAgencyName());
     }
 
-    /** Create-path invoke_config; {@code url_match_type} rides on the temporary supplement. */
-    static CoreRunInvokeConfigEx toCreateInvokeConfig(Map<String, Object> invokeConfig) {
+    /** Create-path invoke_config; {@code url_match_type} is a generated field since 3.1.228. */
+    static CoreRunInvokeConfig toCreateInvokeConfig(Map<String, Object> invokeConfig) {
         if (invokeConfig == null) {
             return null;
         }
-        CoreRunInvokeConfigEx invoke = new CoreRunInvokeConfigEx();
+        CoreRunInvokeConfig invoke = new CoreRunInvokeConfig();
         invoke.setPort(toInteger(invokeConfig.get("port")));
         invoke.setProtocol(CoreRunInvokeConfig.ProtocolEnum.fromValue(asString(invokeConfig.get("protocol"))));
         invoke.setFileTransferConfig(
                 convert(asMap(invokeConfig.get("file_transfer_config")), CoreRunFileTransferConfig.class));
-        invoke.setUrlMatchType(asString(invokeConfig.get("url_match_type")));
+        invoke.setUrlMatchType(CoreRunInvokeConfig.UrlMatchTypeEnum.fromValue(
+                asString(invokeConfig.get("url_match_type"))));
         return invoke;
     }
 

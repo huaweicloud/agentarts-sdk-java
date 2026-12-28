@@ -26,6 +26,10 @@
         </dependency>
         <dependency>
             <groupId>com.huaweicloud.agentarts</groupId>
+            <artifactId>agentarts-sdk-controlplane</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.huaweicloud.agentarts</groupId>
             <artifactId>agentarts-sdk-runtime</artifactId>
         </dependency>
         <dependency>

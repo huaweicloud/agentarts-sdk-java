@@ -353,8 +353,12 @@ public class GatewayClient implements AutoCloseable {
      * agency (or reuse it on 409), look up the system policy by name, attach it
      * (ignore 409 if already attached). Returns the agency name; the agency is
      * left in place (shared across gateways, intentionally not deleted).
+     *
+     * <p>Public so the CLI can reuse this prerequisite verbatim when it creates a gateway through
+     * the generated AgentArts client. This is an IAM v5 call and requires {@code BasicCredentials};
+     * it is not an AgentArts management-plane call and is not part of that migration.</p>
      */
-    private String ensureIamAgency() {
+    public String ensureIamAgency() {
         try {
             IamClient iamClient = iamClientFactory.get();
             String agencyId = resolveAgencyId(iamClient);
@@ -382,7 +386,7 @@ public class GatewayClient implements AutoCloseable {
                     .getHttpStatusCode() == 409;
         }
         String msg = e.getMessage() == null ? "" : e.getMessage();
-        return msg.contains("409") || msg.contains("already exists");
+        return msg.matches("(?is).*\\b409\\s+Conflict\\b.*");
     }
 
     private IamClient buildIamClient() {

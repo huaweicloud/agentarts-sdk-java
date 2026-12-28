@@ -42,8 +42,8 @@ public class DeployCommand implements Runnable {
     @Option(names = {"-k", "--skip-ssl-verification"}, description = "Skip SSL certificate verification")
     boolean skipSsl;
 
-    @Option(names = "--platform", description = "Docker build platform (e.g. linux/amd64, linux/arm64)",
-            defaultValue = "linux/arm64")
+    @Option(names = "--platform", description = "Docker build platform (e.g. linux/amd64, linux/arm64); "
+            + "defaults to the configured platform, else the host architecture")
     String platform;
 
     @Override

@@ -1,5 +1,6 @@
 package com.huaweicloud.agentarts.sdk.core.config;
 
+import com.huaweicloud.agentarts.sdk.core.util.HostArch;
 import com.huaweicloud.agentarts.sdk.core.util.JsonUtils;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Nested;
@@ -28,7 +29,7 @@ class ConfigTest {
             assertNull(config.getEntrypoint());
             assertNull(config.getDependencyFile());
             assertNull(config.getRegion());
-            assertEquals("linux/amd64", config.getPlatform());
+            assertEquals(HostArch.detectPlatform(), config.getPlatform());
             assertEquals("java17", config.getLanguage());
             assertEquals("docker", config.getContainerRuntime());
             assertEquals("eclipse-temurin:17-jre", config.getBaseImage());
@@ -98,7 +99,7 @@ class ConfigTest {
             BaseConfig config = JsonUtils.MAPPER.readValue(json, BaseConfig.class);
             assertEquals("partial", config.getName());
             // Defaults should still apply for fields not in JSON
-            assertEquals("linux/amd64", config.getPlatform());
+            assertEquals(HostArch.detectPlatform(), config.getPlatform());
             assertEquals("java17", config.getLanguage());
         }
     }
@@ -211,7 +212,7 @@ class ConfigTest {
             RuntimeConfig config = new RuntimeConfig();
             assertNull(config.getAgentId());
             assertNull(config.getAgentGatewayId());
-            assertEquals("arm64", config.getArch());
+            assertEquals(HostArch.detectArch(), config.getArch());
             assertNull(config.getExecutionAgencyName());
             assertNull(config.getIdentityConfiguration());
             assertNull(config.getNetworkConfig());

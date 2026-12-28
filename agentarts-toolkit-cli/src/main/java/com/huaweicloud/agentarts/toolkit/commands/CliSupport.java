@@ -57,6 +57,51 @@ public final class CliSupport {
         }
     }
 
+    /**
+     * Serialize and print a generated upstream SDK model as pretty JSON to stdout.
+     *
+     * <p>The shared CLI {@link #MAPPER} has no {@code JavaTimeModule}, so it cannot serialize the
+     * {@code OffsetDateTime} fields the generated responses declare. The upstream
+     * {@code com.huaweicloud.sdk.core.utils.JsonUtils} mapper is java.time-aware and writes ISO-8601
+     * text that matches the service wire (verified against live responses), so the model is
+     * serialized there first, then run through the same redact + pretty pipeline as
+     * {@link #printJson(Object)}. Key order is the model's declaration order.</p>
+     */
+    public static void printUpstreamJson(Object response) {
+        if (response == null) {
+            System.out.println("{}");
+            return;
+        }
+        try {
+            JsonNode tree = MAPPER.readTree(com.huaweicloud.sdk.core.utils.JsonUtils.toJSON(response));
+            System.out.println(MAPPER.writerWithDefaultPrettyPrinter()
+                    .writeValueAsString(redactSensitiveValues(tree)));
+        } catch (Exception e) {
+            fail("Unable to serialize CLI output safely");
+        }
+    }
+
+    /**
+     * Convert a generated upstream response into a legacy rendering DTO.
+     *
+     * <p>The CLI {@link #MAPPER} has no {@code JavaTimeModule}, so {@code convertValue} cannot walk
+     * generated models carrying {@code OffsetDateTime} fields. Serialize with the java.time-aware
+     * upstream mapper first (the same pipeline as {@link #printUpstreamJson(Object)}), then bind the
+     * JSON tree to the DTO.</p>
+     */
+    static <T> T convertUpstream(Object response, Class<T> type) {
+        if (response == null) {
+            return null;
+        }
+        try {
+            return MAPPER.treeToValue(
+                    MAPPER.readTree(com.huaweicloud.sdk.core.utils.JsonUtils.toJSON(response)), type);
+        } catch (Exception e) {
+            fail("Unable to convert upstream response safely");
+            return null;
+        }
+    }
+
     /** Return a deep copy with credential-like fields replaced by a fixed marker. */
     public static JsonNode redactSensitiveValues(JsonNode source) {
         if (source == null) return MAPPER.nullNode();

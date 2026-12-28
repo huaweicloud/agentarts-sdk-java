@@ -2,6 +2,7 @@ package com.huaweicloud.agentarts.sdk.core.config;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.huaweicloud.agentarts.sdk.core.util.HostArch;
 
 /**
  * Base configuration for an agent: name, entrypoint, region, platform, etc.
@@ -24,7 +25,7 @@ public class BaseConfig {
     private String region;
 
     @JsonProperty("platform")
-    private String platform = "linux/amd64";
+    private String platform = HostArch.detectPlatform();
 
     @JsonProperty("language")
     private String language = "java17";

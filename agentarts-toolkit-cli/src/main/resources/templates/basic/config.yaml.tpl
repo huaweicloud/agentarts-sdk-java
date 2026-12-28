@@ -8,7 +8,7 @@ agents:
       language: java17
       base_image: eclipse-temurin:17-jre
       dependency_file: pom.xml
-      platform: linux/amd64
+      platform: {{ platform }}
       container_runtime: docker
     swr_config:
       organization: {{ swr_org }}
@@ -16,7 +16,7 @@ agents:
       organization_auto_create: true
       repository_auto_create: true
     runtime:
-      arch: arm64
+      arch: {{ arch }}
       agent_gateway_id: null
       invoke_config:
         protocol: HTTP

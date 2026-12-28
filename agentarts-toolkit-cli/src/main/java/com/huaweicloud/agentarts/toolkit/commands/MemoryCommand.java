@@ -1,8 +1,25 @@
 package com.huaweicloud.agentarts.toolkit.commands;
 
-import com.huaweicloud.agentarts.sdk.memory.MemoryClient;
+import com.huaweicloud.agentarts.sdk.controlplane.ControlPlaneClient;
 import com.huaweicloud.agentarts.sdk.memory.model.SpaceInfo;
 import com.huaweicloud.agentarts.sdk.memory.model.SpaceListResponse;
+import com.huaweicloud.sdk.agentarts.v1.model.CoreSpacePrivateNetworkRequestBody;
+import com.huaweicloud.sdk.agentarts.v1.model.CoreSpaceTag;
+import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreSpaceApiKeyRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreSpaceApiKeyResponse;
+import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreSpaceRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreSpaceRequestBody;
+import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreSpaceNetworkRequestBody;
+import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreSpaceResponse;
+import com.huaweicloud.sdk.agentarts.v1.model.DeleteCoreSpaceRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ListCoreSpacesRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ListCoreSpacesResponse;
+import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreSpaceRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreSpaceResponse;
+import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreSpaceRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreSpaceRequestBody;
+import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreSpaceResponse;
+import com.huaweicloud.sdk.core.SdkResponse;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Option;
 import picocli.CommandLine.Parameters;
@@ -10,14 +27,23 @@ import picocli.CommandLine.Parameters;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * Memory space management subcommand group.
  *
- * <p>CLI command: manage memory spaces. Each subcommand builds a
- * {@link MemoryClient} (control-plane AK/SK read from the environment via
- * {@code Constants}) and prints the result as JSON to stdout when
- * {@code --output json} is set.</p>
+ * <p>CLI command: manage memory spaces. Each subcommand routes its management-plane call through
+ * {@link ControlPlaneClient} (control-plane AK/SK read from the environment via {@code Constants}) on
+ * the shared upstream HcClient, and prints the result as JSON to stdout when {@code --output json} is
+ * set. Every operation calls the generated {@code AgentArtsClient} invokers directly via
+ * {@code ControlPlaneClient.invoke(String, SyncInvoker)}. The generated space show/create/update
+ * responses carry the flat space fields themselves (upstream 3.1.227 dropped the {@code body}
+ * wrapper), so they are converted into the same {@code SpaceInfo}/{@code SpaceListResponse} DTOs the
+ * legacy {@code MemoryClient} rendered; explicit wire nulls and undeclared keys inside the typed
+ * sub-models are not preserved. Space list uses the generated {@code listCoreSpacesInvoker} since
+ * 3.1.226 declares {@code message_ttl_hours} on {@code CoreSpaceSummary}. Data-plane operations
+ * (session/message/memory search and retrieval, API-Key auth) are
+ * not part of this group and remain untouched.</p>
  */
 @Command(
     name = "memory",
@@ -82,6 +108,49 @@ public class MemoryCommand implements Runnable {
         }
     }
 
+    /** Bind the CLI's key=value tag maps to the generated tag type, preserving every pair. */
+    private static java.util.List<CoreSpaceTag> toTags(java.util.List<Map<String, String>> parsedTags) {
+        if (parsedTags == null) {
+            return null;
+        }
+        java.util.List<CoreSpaceTag> tags = new ArrayList<>();
+        for (Map<String, String> tag : parsedTags) {
+            tags.add(new CoreSpaceTag().withKey(tag.get("key")).withValue(tag.get("value")));
+        }
+        return tags;
+    }
+
+    /** Bind built-in strategy names; {@code fromValue} keeps the exact wire string. */
+    private static <E> java.util.List<E> toStrategies(java.util.List<String> parsed,
+                                                      java.util.function.Function<String, E> fromValue) {
+        if (parsed == null) {
+            return null;
+        }
+        java.util.List<E> strategies = new ArrayList<>();
+        for (String value : parsed) {
+            strategies.add(fromValue.apply(value));
+        }
+        return strategies;
+    }
+
+    /**
+     * Convert a generated space response (show/create/update) into the legacy rendering DTO.
+     * Generated models carry {@code OffsetDateTime}, so the conversion goes through the
+     * java.time-aware upstream mapper (see {@link CliSupport#convertUpstream}).
+     */
+    private static SpaceInfo toSpaceInfo(SdkResponse response) {
+        return CliSupport.convertUpstream(response, SpaceInfo.class);
+    }
+
+    /**
+     * Convert the list response into the legacy rendering DTO (spaces -> items).
+     * Generated {@code CoreSpaceSummary} carries {@code OffsetDateTime}, so the conversion goes
+     * through the java.time-aware upstream mapper (see {@link CliSupport#convertUpstream}).
+     */
+    private static SpaceListResponse toSpaceListResponse(ListCoreSpacesResponse response) {
+        return CliSupport.convertUpstream(response, SpaceListResponse.class);
+    }
+
     @Command(name = "create", mixinStandardHelpOptions = true, description = "Create a Memory Space")
     static class Create implements Runnable {
         @Parameters(index = "0", description = "Space name (1-128 chars)") String name;
@@ -110,20 +179,45 @@ public class MemoryCommand implements Runnable {
             }
             java.util.List<String> parsedStrategies = parseStrategies(strategies);
             java.util.List<Map<String, String>> parsedTags = parseTags(tags);
-            try (MemoryClient client = new MemoryClient(region, null, !skipSsl)) {
-                SpaceInfo space = client.createSpace(
-                        name.trim(),
-                        ttl,
-                        description,
-                        parsedTags,
-                        extractIdle,
-                        extractTokens,
-                        extractMessages,
-                        publicAccess,
-                        vpcId == null ? null : vpcId.trim(),
-                        subnetId == null ? null : subnetId.trim(),
-                        parsedStrategies,
-                        null);
+            try {
+                ControlPlaneClient control = new ControlPlaneClient(region, skipSsl);
+                // Create the API key first — space creation requires api_key_id (legacy MemoryClient flow).
+                CreateCoreSpaceApiKeyResponse keyResult = control.invoke("CreateCoreSpaceApiKey",
+                        control.getSyncClient().createCoreSpaceApiKeyInvoker(new CreateCoreSpaceApiKeyRequest()));
+                String apiKeyId = keyResult != null ? keyResult.getId() : null;
+                String apiKeyValue = keyResult != null ? keyResult.getApiKey() : null;
+
+                String privateVpcId = vpcId == null ? null : vpcId.trim();
+                String privateSubnetId = subnetId == null ? null : subnetId.trim();
+                CreateCoreSpaceNetworkRequestBody network = new CreateCoreSpaceNetworkRequestBody()
+                        .withPublicAccessEnable(publicAccess);
+                if (privateVpcId != null && privateSubnetId != null) {
+                    network.withPrivateAccessConfig(new CoreSpacePrivateNetworkRequestBody()
+                            .withEnable(true).withVpcId(privateVpcId).withSubnetId(privateSubnetId));
+                }
+                CreateCoreSpaceRequestBody body = new CreateCoreSpaceRequestBody()
+                        .withName(name.trim())
+                        .withMessageTtlHours(ttl)
+                        .withDescription(description)
+                        .withApiKeyId(apiKeyId)
+                        .withTags(toTags(parsedTags))
+                        .withNetworkAccess(network)
+                        .withMemoryExtractIdleSeconds(extractIdle)
+                        .withMemoryExtractMaxTokens(extractTokens)
+                        .withMemoryExtractMaxMessages(extractMessages)
+                        .withMemoryStrategiesBuiltin(toStrategies(parsedStrategies,
+                                CreateCoreSpaceRequestBody.MemoryStrategiesBuiltinEnum::fromValue));
+                CreateCoreSpaceResponse response = control.invoke("CreateCoreSpace",
+                        control.getSyncClient().createCoreSpaceInvoker(
+                                new CreateCoreSpaceRequest().withBody(body)));
+                SpaceInfo space = toSpaceInfo(response);
+                // Inject the api_key into the response (server doesn't return it), as the legacy client did.
+                if (space != null && apiKeyValue != null) {
+                    space.setApiKey(apiKeyValue);
+                }
+                if (space != null && apiKeyId != null) {
+                    space.setApiKeyId(apiKeyId);
+                }
                 if (isJson(output)) {
                     CliSupport.printJson(space);
                 } else {
@@ -146,8 +240,12 @@ public class MemoryCommand implements Runnable {
         @Option(names = {"-k", "--skip-ssl-verification"}) boolean skipSsl;
 
         @Override public void run() {
-            try (MemoryClient client = new MemoryClient(region, null, !skipSsl)) {
-                SpaceInfo space = client.getSpace(spaceId);
+            try {
+                ControlPlaneClient control = new ControlPlaneClient(region, skipSsl);
+                ShowCoreSpaceResponse response = control.invoke("ShowCoreSpace",
+                        control.getSyncClient().showCoreSpaceInvoker(
+                                new ShowCoreSpaceRequest().withSpaceId(UUID.fromString(spaceId))));
+                SpaceInfo space = toSpaceInfo(response);
                 if (isJson(output)) {
                     CliSupport.printJson(space);
                 } else {
@@ -172,16 +270,22 @@ public class MemoryCommand implements Runnable {
         @Option(names = {"-k", "--skip-ssl-verification"}) boolean skipSsl;
 
         @Override public void run() {
-            try (MemoryClient client = new MemoryClient(region, null, !skipSsl)) {
-                SpaceListResponse response = client.listSpaces(limit, offset);
+            try {
+                ControlPlaneClient control = new ControlPlaneClient(region, skipSsl);
+                ListCoreSpacesResponse response = control.invoke("ListCoreSpaces",
+                        control.getSyncClient().listCoreSpacesInvoker(
+                                new ListCoreSpacesRequest().withLimit(limit).withOffset(offset)));
+                SpaceListResponse listResponse = toSpaceListResponse(response);
+                // The generated list model carries no offset; report the requested one as legacy did.
+                listResponse.setOffset(offset);
                 if (isJson(output)) {
-                    CliSupport.printJson(response);
+                    CliSupport.printJson(listResponse);
                 } else {
-                    int total = response.getTotal() != 0 ? response.getTotal()
-                            : (response.getItems() != null ? response.getItems().size() : 0);
+                    int total = listResponse.getTotal() != 0 ? listResponse.getTotal()
+                            : (listResponse.getItems() != null ? listResponse.getItems().size() : 0);
                     System.out.println("Spaces (Total: " + total + ")");
-                    if (response.getItems() != null) {
-                        for (SpaceInfo space : response.getItems()) {
+                    if (listResponse.getItems() != null) {
+                        for (SpaceInfo space : listResponse.getItems()) {
                             System.out.println("  " + (space.getId() != null ? space.getId() : "N/A")
                                     + "  " + (space.getStatus() != null ? space.getStatus() : "N/A"));
                         }
@@ -212,18 +316,21 @@ public class MemoryCommand implements Runnable {
             validateTtl(ttl);
             java.util.List<String> parsedStrategies = parseStrategies(strategies);
             java.util.List<Map<String, String>> parsedTags = parseTags(tags);
-            try (MemoryClient client = new MemoryClient(region, null, !skipSsl)) {
-                SpaceInfo space = client.updateSpace(
-                        spaceId,
-                        null,
-                        description,
-                        ttl,
-                        null,
-                        extractIdle,
-                        extractTokens,
-                        extractMessages,
-                        parsedTags,
-                        parsedStrategies);
+            try {
+                ControlPlaneClient control = new ControlPlaneClient(region, skipSsl);
+                UpdateCoreSpaceRequestBody body = new UpdateCoreSpaceRequestBody()
+                        .withDescription(description)
+                        .withMessageTtlHours(ttl)
+                        .withMemoryExtractIdleSeconds(extractIdle)
+                        .withMemoryExtractMaxTokens(extractTokens)
+                        .withMemoryExtractMaxMessages(extractMessages)
+                        .withTags(toTags(parsedTags))
+                        .withMemoryStrategiesBuiltin(toStrategies(parsedStrategies,
+                                UpdateCoreSpaceRequestBody.MemoryStrategiesBuiltinEnum::fromValue));
+                UpdateCoreSpaceResponse response = control.invoke("UpdateCoreSpace",
+                        control.getSyncClient().updateCoreSpaceInvoker(
+                                new UpdateCoreSpaceRequest().withSpaceId(UUID.fromString(spaceId)).withBody(body)));
+                SpaceInfo space = toSpaceInfo(response);
                 if (isJson(output)) {
                     Map<String, Object> wrapper = new LinkedHashMap<>();
                     wrapper.put("space_id", spaceId);
@@ -251,8 +358,10 @@ public class MemoryCommand implements Runnable {
             if (!CliSupport.confirmDestructiveAction("delete memory space '" + spaceId + "'", force)) {
                 return;
             }
-            try (MemoryClient client = new MemoryClient(region, null, !skipSsl)) {
-                client.deleteSpace(spaceId);
+            try {
+                ControlPlaneClient control = new ControlPlaneClient(region, skipSsl);
+                control.invoke("DeleteCoreSpace", control.getSyncClient().deleteCoreSpaceInvoker(
+                        new DeleteCoreSpaceRequest().withSpaceId(UUID.fromString(spaceId))));
                 System.out.println("Space deleted successfully!");
                 System.out.println("  Space ID: " + spaceId);
             } catch (Exception e) {
@@ -270,8 +379,12 @@ public class MemoryCommand implements Runnable {
         @Option(names = {"-k", "--skip-ssl-verification"}) boolean skipSsl;
 
         @Override public void run() {
-            try (MemoryClient client = new MemoryClient(region, null, !skipSsl)) {
-                SpaceInfo space = client.getSpace(spaceId);
+            try {
+                ControlPlaneClient control = new ControlPlaneClient(region, skipSsl);
+                ShowCoreSpaceResponse response = control.invoke("ShowCoreSpace",
+                        control.getSyncClient().showCoreSpaceInvoker(
+                                new ShowCoreSpaceRequest().withSpaceId(UUID.fromString(spaceId))));
+                SpaceInfo space = toSpaceInfo(response);
                 if (isJson(output)) {
                     Map<String, Object> out = new LinkedHashMap<>();
                     out.put("space_id", spaceId);

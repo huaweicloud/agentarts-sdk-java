@@ -48,6 +48,15 @@
             </includes>
         </fileSet>
 
+        <!-- agentarts-sdk-controlplane -->
+        <fileSet>
+            <directory>${project.basedir}/../agentarts-sdk-controlplane/target</directory>
+            <outputDirectory>lib</outputDirectory>
+            <includes>
+                <include>agentarts-sdk-controlplane-${project.version}.jar</include>
+            </includes>
+        </fileSet>
+
         <!-- agentarts-sdk-runtime -->
         <fileSet>
             <directory>${project.basedir}/../agentarts-sdk-runtime/target</directory>

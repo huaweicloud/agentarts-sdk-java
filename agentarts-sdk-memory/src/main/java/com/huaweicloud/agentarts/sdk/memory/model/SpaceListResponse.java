@@ -16,4 +16,5 @@ public class SpaceListResponse {
     public int getTotal() { return total; }
     public int getLimit() { return limit; }
     public int getOffset() { return offset; }
+    public void setOffset(int offset) { this.offset = offset; }
 }

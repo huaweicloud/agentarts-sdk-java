@@ -1,19 +1,57 @@
 package com.huaweicloud.agentarts.toolkit.commands;
 
+import com.huaweicloud.agentarts.sdk.controlplane.ControlPlaneClient;
+import com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreGatewayCredentialProviderConfigurationEx;
+import com.huaweicloud.agentarts.sdk.controlplane.supplement.CoreGatewayTargetConfigurationEx;
 import com.huaweicloud.agentarts.sdk.gateway.GatewayClient;
-import com.huaweicloud.agentarts.sdk.service.http.RequestResult;
+import com.huaweicloud.sdk.agentarts.v1.model.CoreGatewayLogDeliveryConfigurationRequestBody;
+import com.huaweicloud.sdk.agentarts.v1.model.CoreGatewayOutboundNetworkConfiguration;
+import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreGatewayRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreGatewayRequestBody;
+import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreGatewayResponse;
+import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreGatewayTargetRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreGatewayTargetRequestBody;
+import com.huaweicloud.sdk.agentarts.v1.model.CreateCoreGatewayTargetResponse;
+import com.huaweicloud.sdk.agentarts.v1.model.DeleteCoreGatewayRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.DeleteCoreGatewayTargetRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ListCoreGatewayTargetsRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ListCoreGatewayTargetsResponse;
+import com.huaweicloud.sdk.agentarts.v1.model.ListCoreGatewaysRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ListCoreGatewaysResponse;
+import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreGatewayRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreGatewayResponse;
+import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreGatewayTargetRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.ShowCoreGatewayTargetResponse;
+import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreGatewayRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreGatewayRequestBody;
+import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreGatewayResponse;
+import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreGatewayTargetRequest;
+import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreGatewayTargetRequestBody;
+import com.huaweicloud.sdk.agentarts.v1.model.UpdateCoreGatewayTargetResponse;
+import com.huaweicloud.sdk.core.exception.ServiceResponseException;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Option;
 import picocli.CommandLine.Parameters;
 
+import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * Gateway management subcommand group.
  *
- * <p>CLI command: manage gateways and targets. Each subcommand builds an
- * {@link GatewayClient} (AK/SK read from the environment via {@code Constants})
- * and prints the API result as JSON to stdout.</p>
+ * <p>CLI command: manage gateways and targets. Each subcommand routes its management-plane call
+ * through {@link ControlPlaneClient} (AK/SK read from the environment via {@code Constants}) on the
+ * shared upstream HcClient, and prints the API result as JSON to stdout. Every operation calls the
+ * generated {@code AgentArtsClient} invokers directly via
+ * {@code ControlPlaneClient.invoke(String, SyncInvoker)}, so retry policy and failure logging apply.
+ * The printed JSON follows the generated response models: keys the model does not declare are
+ * dropped, key order is the model's declaration order, and the remaining wire differences
+ * (empty-string vpc ids, and an undocumented list-item {@code description} not present in the API
+ * contract) are not compensated. Arbitrary target/credential configuration maps ride on the
+ * {@link CoreGatewayTargetConfigurationEx} / {@link CoreGatewayCredentialProviderConfigurationEx}
+ * supplements because the generated configuration models are typed trees that drop unknown user
+ * keys (those keys are therefore also absent from a printed target response).</p>
  */
 @Command(
     name = "gateway",
@@ -38,6 +76,27 @@ public class GatewayCommand implements Runnable {
         System.out.println("Use 'agentarts gateway --help' for available subcommands.");
     }
 
+    private static String randomName(String prefix) {
+        return prefix + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+    }
+
+    private static UUID toUuid(String value) {
+        return UUID.fromString(value);
+    }
+
+    /**
+     * Reuse the legacy prerequisite verbatim. Creating the IAM agency is an IAM v5 call, not an
+     * AgentArts management-plane call, so it is outside the migration and must keep the
+     * BasicCredentials-based flow that the IAM v5 agency API requires.
+     */
+    private static String ensureAgency(boolean skipSsl) {
+        try (GatewayClient legacy = new GatewayClient(!skipSsl)) {
+            return legacy.ensureIamAgency();
+        } catch (Exception e) {
+            throw new IllegalStateException("Failed to ensure IAM agency", e);
+        }
+    }
+
     @Command(name = "create-gateway", aliases = {"create"}, mixinStandardHelpOptions = true, description = "Create a gateway")
     static class CreateGateway implements Runnable {
         @Option(names = {"-n", "--name"}, description = "Gateway name") String name;
@@ -48,17 +107,29 @@ public class GatewayCommand implements Runnable {
         @Option(names = {"-k", "--skip-ssl-verification"}) boolean skipSsl;
 
         @Override public void run() {
-            try (GatewayClient client = new GatewayClient(!skipSsl)) {
-                RequestResult result = client.createGateway(
-                        name, description, protocolType, authorizerType, agencyName);
-                if (!result.isSuccess()) {
-                    CliSupport.fail("Error creating gateway (HTTP "
-                            + result.getStatusCode() + "): " + result.getError());
-                }
-                CliSupport.printJson(result.getData());
-            } catch (com.huaweicloud.agentarts.sdk.core.APIException e) {
+            try {
+                String resolvedName = name != null ? name : randomName("gateway-");
+                String protocol = protocolType != null ? protocolType : "mcp";
+                String authorizer = authorizerType != null ? authorizerType : "iam";
+                String resolvedAgency = agencyName != null ? agencyName : ensureAgency(skipSsl);
+                ControlPlaneClient control = new ControlPlaneClient(null, skipSsl);
+                CreateCoreGatewayRequestBody body = new CreateCoreGatewayRequestBody()
+                        .withName(resolvedName)
+                        .withDescription(description)
+                        .withProtocolType(CreateCoreGatewayRequestBody.ProtocolTypeEnum.fromValue(protocol))
+                        .withAuthorizerType(CreateCoreGatewayRequestBody.AuthorizerTypeEnum.fromValue(authorizer))
+                        .withAgencyName(resolvedAgency)
+                        .withLogDeliveryConfiguration(
+                                new CoreGatewayLogDeliveryConfigurationRequestBody().withEnabled(false))
+                        .withOutboundNetworkConfiguration(new CoreGatewayOutboundNetworkConfiguration()
+                                .withNetworkMode(CoreGatewayOutboundNetworkConfiguration.NetworkModeEnum.fromValue("public")));
+                CreateCoreGatewayResponse response = control.invoke("CreateCoreGateway",
+                        control.getSyncClient().createCoreGatewayInvoker(
+                                new CreateCoreGatewayRequest().withBody(body)));
+                CliSupport.printUpstreamJson(response);
+            } catch (ServiceResponseException e) {
                 CliSupport.fail("Error creating gateway (HTTP "
-                        + e.getStatusCode() + "): " + e.getMessage());
+                        + e.getHttpStatusCode() + "): " + e.getMessage());
             } catch (Exception e) {
                 if (e instanceof CliSupport.CliFailure) throw (CliSupport.CliFailure) e;
                 CliSupport.fail("Error creating gateway: " + e.getMessage());
@@ -73,13 +144,20 @@ public class GatewayCommand implements Runnable {
         @Option(names = {"-k", "--skip-ssl-verification"}) boolean skipSsl;
 
         @Override public void run() {
-            try (GatewayClient client = new GatewayClient(!skipSsl)) {
-                RequestResult result = client.updateGateway(gatewayId, description);
-                if (!result.isSuccess()) {
-                    CliSupport.fail("Error updating gateway (HTTP "
-                            + result.getStatusCode() + "): " + result.getError());
+            try {
+                if (description == null) {
+                    throw new IllegalArgumentException("At least one gateway field must be provided for update");
                 }
-                CliSupport.printJson(result.getData());
+                ControlPlaneClient control = new ControlPlaneClient(null, skipSsl);
+                UpdateCoreGatewayRequestBody body = new UpdateCoreGatewayRequestBody()
+                        .withDescription(description);
+                UpdateCoreGatewayResponse response = control.invoke("UpdateCoreGateway",
+                        control.getSyncClient().updateCoreGatewayInvoker(
+                                new UpdateCoreGatewayRequest().withGatewayId(toUuid(gatewayId)).withBody(body)));
+                CliSupport.printUpstreamJson(response);
+            } catch (ServiceResponseException e) {
+                CliSupport.fail("Error updating gateway (HTTP "
+                        + e.getHttpStatusCode() + "): " + e.getMessage());
             } catch (Exception e) {
                 if (e instanceof CliSupport.CliFailure) throw (CliSupport.CliFailure) e;
                 CliSupport.fail("Error updating gateway: " + e.getMessage());
@@ -97,17 +175,16 @@ public class GatewayCommand implements Runnable {
             if (!CliSupport.confirmDestructiveAction("delete gateway '" + gatewayId + "'", force)) {
                 return;
             }
-            try (GatewayClient client = new GatewayClient(!skipSsl)) {
-                RequestResult result = client.deleteGateway(gatewayId);
-                if (!result.isSuccess()) {
-                    CliSupport.fail("Error deleting gateway (HTTP "
-                            + result.getStatusCode() + "): " + result.getError());
-                }
-                if (result.getData() != null) {
-                    CliSupport.printJson(result.getData());
-                } else {
-                    System.out.println("Gateway deleted successfully: " + gatewayId);
-                }
+            try {
+                ControlPlaneClient control = new ControlPlaneClient(null, skipSsl);
+                // The service returns an empty body on delete (verified live); the generated response
+                // declares no fields, so the success line is the whole output.
+                control.invoke("DeleteCoreGateway", control.getSyncClient().deleteCoreGatewayInvoker(
+                        new DeleteCoreGatewayRequest().withGatewayId(toUuid(gatewayId))));
+                System.out.println("Gateway deleted successfully: " + gatewayId);
+            } catch (ServiceResponseException e) {
+                CliSupport.fail("Error deleting gateway (HTTP "
+                        + e.getHttpStatusCode() + "): " + e.getMessage());
             } catch (Exception e) {
                 if (e instanceof CliSupport.CliFailure) throw (CliSupport.CliFailure) e;
                 CliSupport.fail("Error deleting gateway: " + e.getMessage());
@@ -121,13 +198,15 @@ public class GatewayCommand implements Runnable {
         @Option(names = {"-k", "--skip-ssl-verification"}) boolean skipSsl;
 
         @Override public void run() {
-            try (GatewayClient client = new GatewayClient(!skipSsl)) {
-                RequestResult result = client.getGateway(gatewayId);
-                if (!result.isSuccess()) {
-                    CliSupport.fail("Error getting gateway (HTTP "
-                            + result.getStatusCode() + "): " + result.getError());
-                }
-                CliSupport.printJson(result.getData());
+            try {
+                ControlPlaneClient control = new ControlPlaneClient(null, skipSsl);
+                ShowCoreGatewayResponse response = control.invoke("ShowCoreGateway",
+                        control.getSyncClient().showCoreGatewayInvoker(
+                                new ShowCoreGatewayRequest().withGatewayId(toUuid(gatewayId))));
+                CliSupport.printUpstreamJson(response);
+            } catch (ServiceResponseException e) {
+                CliSupport.fail("Error getting gateway (HTTP "
+                        + e.getHttpStatusCode() + "): " + e.getMessage());
             } catch (Exception e) {
                 if (e instanceof CliSupport.CliFailure) throw (CliSupport.CliFailure) e;
                 CliSupport.fail("Error getting gateway: " + e.getMessage());
@@ -145,14 +224,24 @@ public class GatewayCommand implements Runnable {
         @Option(names = {"-k", "--skip-ssl-verification"}) boolean skipSsl;
 
         @Override public void run() {
-            try (GatewayClient client = new GatewayClient(!skipSsl)) {
-                RequestResult result = client.listGateways(
-                        name, status, gatewayId, null, null, null, null, limit, offset);
-                if (!result.isSuccess()) {
-                    CliSupport.fail("Error listing gateways (HTTP "
-                            + result.getStatusCode() + "): " + result.getError());
+            try {
+                ControlPlaneClient control = new ControlPlaneClient(null, skipSsl);
+                ListCoreGatewaysRequest request = new ListCoreGatewaysRequest()
+                        .withName(name)
+                        .withLimit(limit)
+                        .withOffset(offset);
+                if (status != null) {
+                    request.withStatus(ListCoreGatewaysRequest.StatusEnum.fromValue(status));
                 }
-                CliSupport.printJson(result.getData());
+                if (gatewayId != null) {
+                    request.withGatewayId(toUuid(gatewayId));
+                }
+                ListCoreGatewaysResponse response = control.invoke("ListCoreGateways",
+                        control.getSyncClient().listCoreGatewaysInvoker(request));
+                CliSupport.printUpstreamJson(response);
+            } catch (ServiceResponseException e) {
+                CliSupport.fail("Error listing gateways (HTTP "
+                        + e.getHttpStatusCode() + "): " + e.getMessage());
             } catch (Exception e) {
                 if (e instanceof CliSupport.CliFailure) throw (CliSupport.CliFailure) e;
                 CliSupport.fail("Error listing gateways: " + e.getMessage());
@@ -172,14 +261,24 @@ public class GatewayCommand implements Runnable {
         @Override public void run() {
             Map<String, Object> targetConfigMap = CliSupport.parseJsonMap(targetConfig, "target-configuration");
             Map<String, Object> credConfigMap = CliSupport.parseJsonMap(credProviderConfig, "credential-provider-configuration");
-            try (GatewayClient client = new GatewayClient(!skipSsl)) {
-                RequestResult result = client.createGatewayTarget(
-                        gatewayId, name, description, targetConfigMap, credConfigMap);
-                if (!result.isSuccess()) {
-                    CliSupport.fail("Error creating gateway target (HTTP "
-                            + result.getStatusCode() + "): " + result.getError());
-                }
-                CliSupport.printJson(result.getData());
+            try {
+                Map<String, Object> credConfig = credConfigMap != null
+                        ? credConfigMap : Map.of("credential_provider_type", "none");
+                ControlPlaneClient control = new ControlPlaneClient(null, skipSsl);
+                CreateCoreGatewayTargetRequestBody body = new CreateCoreGatewayTargetRequestBody()
+                        .withName(name != null ? name : randomName("target-"))
+                        .withDescription(description)
+                        .withTargetConfiguration(targetConfigMap != null
+                                ? new CoreGatewayTargetConfigurationEx(targetConfigMap) : null)
+                        .withCredentialProviderConfiguration(
+                                new CoreGatewayCredentialProviderConfigurationEx(credConfig));
+                CreateCoreGatewayTargetResponse response = control.invoke("CreateCoreGatewayTarget",
+                        control.getSyncClient().createCoreGatewayTargetInvoker(
+                                new CreateCoreGatewayTargetRequest().withGatewayId(toUuid(gatewayId)).withBody(body)));
+                CliSupport.printUpstreamJson(response);
+            } catch (ServiceResponseException e) {
+                CliSupport.fail("Error creating gateway target (HTTP "
+                        + e.getHttpStatusCode() + "): " + e.getMessage());
             } catch (Exception e) {
                 if (e instanceof CliSupport.CliFailure) throw (CliSupport.CliFailure) e;
                 CliSupport.fail("Error creating gateway target: " + e.getMessage());
@@ -200,14 +299,26 @@ public class GatewayCommand implements Runnable {
         @Override public void run() {
             Map<String, Object> targetConfigMap = CliSupport.parseJsonMap(targetConfig, "target-configuration");
             Map<String, Object> credConfigMap = CliSupport.parseJsonMap(credProviderConfig, "credential-provider-configuration");
-            try (GatewayClient client = new GatewayClient(!skipSsl)) {
-                RequestResult result = client.updateGatewayTarget(
-                        gatewayId, targetId, name, description, targetConfigMap, credConfigMap);
-                if (!result.isSuccess()) {
-                    CliSupport.fail("Error updating gateway target (HTTP "
-                            + result.getStatusCode() + "): " + result.getError());
+            try {
+                if (name == null && description == null && targetConfigMap == null && credConfigMap == null) {
+                    throw new IllegalArgumentException("At least one gateway target field must be provided for update");
                 }
-                CliSupport.printJson(result.getData());
+                ControlPlaneClient control = new ControlPlaneClient(null, skipSsl);
+                UpdateCoreGatewayTargetRequestBody body = new UpdateCoreGatewayTargetRequestBody()
+                        .withName(name)
+                        .withDescription(description)
+                        .withTargetConfiguration(targetConfigMap != null
+                                ? new CoreGatewayTargetConfigurationEx(targetConfigMap) : null)
+                        .withCredentialProviderConfiguration(credConfigMap != null
+                                ? new CoreGatewayCredentialProviderConfigurationEx(credConfigMap) : null);
+                UpdateCoreGatewayTargetResponse response = control.invoke("UpdateCoreGatewayTarget",
+                        control.getSyncClient().updateCoreGatewayTargetInvoker(
+                                new UpdateCoreGatewayTargetRequest().withGatewayId(toUuid(gatewayId))
+                                        .withTargetId(toUuid(targetId)).withBody(body)));
+                CliSupport.printUpstreamJson(response);
+            } catch (ServiceResponseException e) {
+                CliSupport.fail("Error updating gateway target (HTTP "
+                        + e.getHttpStatusCode() + "): " + e.getMessage());
             } catch (Exception e) {
                 if (e instanceof CliSupport.CliFailure) throw (CliSupport.CliFailure) e;
                 CliSupport.fail("Error updating gateway target: " + e.getMessage());
@@ -226,17 +337,16 @@ public class GatewayCommand implements Runnable {
             if (!CliSupport.confirmDestructiveAction("delete gateway target '" + targetId + "'", force)) {
                 return;
             }
-            try (GatewayClient client = new GatewayClient(!skipSsl)) {
-                RequestResult result = client.deleteGatewayTarget(gatewayId, targetId);
-                if (!result.isSuccess()) {
-                    CliSupport.fail("Error deleting gateway target (HTTP "
-                            + result.getStatusCode() + "): " + result.getError());
-                }
-                if (result.getData() != null) {
-                    CliSupport.printJson(result.getData());
-                } else {
-                    System.out.println("Target deleted successfully: " + targetId);
-                }
+            try {
+                ControlPlaneClient control = new ControlPlaneClient(null, skipSsl);
+                // The service returns an empty body on delete (verified live).
+                control.invoke("DeleteCoreGatewayTarget", control.getSyncClient().deleteCoreGatewayTargetInvoker(
+                        new DeleteCoreGatewayTargetRequest().withGatewayId(toUuid(gatewayId))
+                                .withTargetId(toUuid(targetId))));
+                System.out.println("Target deleted successfully: " + targetId);
+            } catch (ServiceResponseException e) {
+                CliSupport.fail("Error deleting gateway target (HTTP "
+                        + e.getHttpStatusCode() + "): " + e.getMessage());
             } catch (Exception e) {
                 if (e instanceof CliSupport.CliFailure) throw (CliSupport.CliFailure) e;
                 CliSupport.fail("Error deleting gateway target: " + e.getMessage());
@@ -251,13 +361,16 @@ public class GatewayCommand implements Runnable {
         @Option(names = {"-k", "--skip-ssl-verification"}) boolean skipSsl;
 
         @Override public void run() {
-            try (GatewayClient client = new GatewayClient(!skipSsl)) {
-                RequestResult result = client.getGatewayTarget(gatewayId, targetId);
-                if (!result.isSuccess()) {
-                    CliSupport.fail("Error getting gateway target (HTTP "
-                            + result.getStatusCode() + "): " + result.getError());
-                }
-                CliSupport.printJson(result.getData());
+            try {
+                ControlPlaneClient control = new ControlPlaneClient(null, skipSsl);
+                ShowCoreGatewayTargetResponse response = control.invoke("ShowCoreGatewayTarget",
+                        control.getSyncClient().showCoreGatewayTargetInvoker(
+                                new ShowCoreGatewayTargetRequest().withGatewayId(toUuid(gatewayId))
+                                        .withTargetId(toUuid(targetId))));
+                CliSupport.printUpstreamJson(response);
+            } catch (ServiceResponseException e) {
+                CliSupport.fail("Error getting gateway target (HTTP "
+                        + e.getHttpStatusCode() + "): " + e.getMessage());
             } catch (Exception e) {
                 if (e instanceof CliSupport.CliFailure) throw (CliSupport.CliFailure) e;
                 CliSupport.fail("Error getting gateway target: " + e.getMessage());
@@ -273,13 +386,16 @@ public class GatewayCommand implements Runnable {
         @Option(names = {"-k", "--skip-ssl-verification"}) boolean skipSsl;
 
         @Override public void run() {
-            try (GatewayClient client = new GatewayClient(!skipSsl)) {
-                RequestResult result = client.listGatewayTargets(gatewayId, limit, offset);
-                if (!result.isSuccess()) {
-                    CliSupport.fail("Error listing gateway targets (HTTP "
-                            + result.getStatusCode() + "): " + result.getError());
-                }
-                CliSupport.printJson(result.getData());
+            try {
+                ControlPlaneClient control = new ControlPlaneClient(null, skipSsl);
+                ListCoreGatewayTargetsResponse response = control.invoke("ListCoreGatewayTargets",
+                        control.getSyncClient().listCoreGatewayTargetsInvoker(
+                                new ListCoreGatewayTargetsRequest().withGatewayId(toUuid(gatewayId))
+                                        .withLimit(limit).withOffset(offset)));
+                CliSupport.printUpstreamJson(response);
+            } catch (ServiceResponseException e) {
+                CliSupport.fail("Error listing gateway targets (HTTP "
+                        + e.getHttpStatusCode() + "): " + e.getMessage());
             } catch (Exception e) {
                 if (e instanceof CliSupport.CliFailure) throw (CliSupport.CliFailure) e;
                 CliSupport.fail("Error listing gateway targets: " + e.getMessage());

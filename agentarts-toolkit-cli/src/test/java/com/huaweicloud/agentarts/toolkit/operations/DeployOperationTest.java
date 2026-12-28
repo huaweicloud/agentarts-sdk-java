@@ -5,6 +5,7 @@ import com.huaweicloud.agentarts.sdk.core.config.AgentArtsConfigList;
 import com.huaweicloud.agentarts.sdk.core.config.BaseConfig;
 import com.huaweicloud.agentarts.sdk.core.config.InvokeConfig;
 import com.huaweicloud.agentarts.sdk.core.config.RuntimeConfig;
+import com.huaweicloud.agentarts.sdk.core.util.HostArch;
 import com.huaweicloud.agentarts.sdk.service.runtime.model.CreateAgentRequest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -44,7 +45,7 @@ class DeployOperationTest {
         assertEquals(Map.of("enabled", false),
                 request.getInvokeConfig().get("file_transfer_config"));
         assertEquals("ACCURATE_MATCH", request.getInvokeConfig().get("url_match_type"));
-        assertEquals("arm64", request.getArch());
+        assertEquals(HostArch.detectArch(), request.getArch());
         assertNull(request.getEnvironmentVariables());
         assertNull(request.getTags());
     }

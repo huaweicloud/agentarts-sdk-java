@@ -98,6 +98,15 @@ export AGENTARTS_CONTROL_ENDPOINT="https://agentarts.cn-southwest-2.myhuaweiclou
 $env:AGENTARTS_CONTROL_ENDPOINT = "https://agentarts.cn-southwest-2.myhuaweicloud.com"
 ```
 
+管理面调用（`ControlPlaneClient`）使用该端点；未设置时按区域拼接默认值：
+
+```java
+import com.huaweicloud.agentarts.sdk.controlplane.ControlPlaneClient;
+
+// 自动读取 AGENTARTS_CONTROL_ENDPOINT，否则按 region 拼接默认端点
+ControlPlaneClient cp = new ControlPlaneClient("cn-southwest-2");
+```
+
 ### 数据面端点
 
 | 变量名 | 说明 |

@@ -1,6 +1,7 @@
 package com.huaweicloud.agentarts.toolkit;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.huaweicloud.agentarts.sdk.core.util.HostArch;
 import com.huaweicloud.agentarts.toolkit.commands.CliSupport;
 import com.huaweicloud.agentarts.toolkit.operations.ConfigOperation;
 import com.huaweicloud.agentarts.toolkit.operations.InitOperation;
@@ -347,7 +348,8 @@ class CliE2ETest {
             String config = Files.readString(tempDir.resolve("java-test/.agentarts_config.yaml"));
             assertTrue(config.contains("language: java17"), "Missing language default");
             assertTrue(config.contains("base_image: eclipse-temurin:17-jre"), "Missing base_image default");
-            assertTrue(config.contains("platform: linux/amd64"), "Missing platform default");
+            assertTrue(config.contains("platform: " + HostArch.detectPlatform()), "Missing platform default");
+            assertTrue(config.contains("arch: " + HostArch.detectArch()), "Missing arch default");
             assertTrue(config.contains("container_runtime: docker"), "Missing container_runtime default");
         }
 
@@ -827,13 +829,16 @@ class CliE2ETest {
             Path output = tempDir.resolve("config.yaml");
             TemplateManager.renderToFile("basic/config.yaml.tpl", output,
                     "name", "my-proj", "region", "cn-north-4",
-                    "swr_org", "my-org", "swr_repo", "my-repo");
+                    "swr_org", "my-org", "swr_repo", "my-repo",
+                    "arch", "x86_64", "platform", "linux/amd64");
 
             String content = Files.readString(output);
             assertTrue(content.contains("name: my-proj"), "Name not substituted");
             assertTrue(content.contains("region: cn-north-4"), "Region not substituted");
             assertTrue(content.contains("organization: my-org"), "SWR org not substituted");
             assertTrue(content.contains("repository: my-repo"), "SWR repo not substituted");
+            assertTrue(content.contains("arch: x86_64"), "Arch not substituted");
+            assertTrue(content.contains("platform: linux/amd64"), "Platform not substituted");
             assertFalse(content.contains("{{ "), "Unresolved placeholders remain");
         }
 

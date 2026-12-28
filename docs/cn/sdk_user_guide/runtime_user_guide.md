@@ -599,6 +599,28 @@ class OrderChat {
 
 调用方持有已配置认证与数据面地址的 `RuntimeClient`，在流结束后关闭客户端。订阅返回的 Flux 才会消费流，提前停止时取消订阅。控制接口返回 `Mono<JsonNode>`。AG-UI 流在缺少终态时报告流错误。
 
+### 在 AgentArts 上验证路由和身份
+
+1. 创建 HTTP 运行时时选用[前缀匹配](https://support.huaweicloud.com/highcode-agentarts/agentarts_10_131.html)（`PREFIX_MATCH`）。数据面地址只填网关源地址，例如 `https://<gateway>`。客户端会拼接运行时名称及路径，请勿在地址中重复填写 `/invocations`。
+2. 先调用标准入口 `POST /runtimes/{name}/invocations`，再调用 `GET /runtimes/{name}/invocations/ping`（容器需提供 `/ping`）。前者成功而后者返回 404 时，先核对运行时版本、匹配模式和容器路由。
+3. 按[认证鉴权说明](https://support.huaweicloud.com/api-agentarts/agentarts_07_0005.html)配置入站认证。使用 IAM V11 时指定网关区域，临时凭证需同时提供 AK、SK 和安全令牌。同一会话沿用同一个会话 ID，另一个会话使用不同 ID。
+4. 如果健康接口正常而协议返回 401，请分别核对网关认证和应用的身份回调。不要用客户端自己填写的用户 ID、会话 ID 或任意标记头证明身份。
+
+上方示例使用 Managed Chat 直连模式。仅当部署能确保所有请求都来自已认证的可信网关，且容器无法被绕过网关直接访问时，可以把挂载调用替换为以下形式。
+
+```java
+RuntimeProtocols.mountManagedChatHttp(app, authenticate, adapter, true);
+```
+
+该选项只改变 Managed Chat 对原始认证头的检查。应用仍须验证可信身份信息并返回稳定的租户和主体，无法验证时应拒绝。AG-UI 也需要单独配置身份回调。不要假设网关会转发原始 `Authorization`，也不要同时要求该头携带 IAM 签名和业务 Bearer 令牌。
+
+### 流式请求验收
+
+- AG-UI 应核对首尾事件中的 `threadId` 和 `runId`。成功路径以 `RUN_FINISHED` 结束。若提前退出，主动释放流。
+- Managed Chat 收到 `chat.ask_user_question` 后，提交续答时沿用会话和问题来源，使用问题的 `data.request_id`。验证同一问题只能消费一次，不要把外层 SSE 的轮次 ID 当作问题 ID。
+- 取消时保持原流打开，先检查中断回执，再从原流确认业务确实停止。历史分页逐页读取，空页也应有 `status=done` 终帧。
+- 断开连接后重新请求只能验证会话是否仍可用。若要验证断点续传或持久化，需要独立测试恢复位置及进程重启后的状态。
+
 ### 接入约束
 
 - 示例中的认证函数由应用提供，应验证调用凭据并返回稳定的租户和主体。认证失败时拒绝访问。会话 ID 和用户 ID 不能代替认证。使用 IAM V11 时不要再附带 Bearer 令牌。

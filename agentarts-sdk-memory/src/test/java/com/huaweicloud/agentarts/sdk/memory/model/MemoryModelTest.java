@@ -846,7 +846,9 @@ class MemoryModelTest {
             assertEquals("What does user prefer?", resp.getQuery());
             assertNotNull(resp.getResults());
             assertEquals(1, resp.getResults().size());
-            assertEquals(0.95, resp.getResults().get(0).get("score"));
+            assertEquals(0.95, resp.getResults().get(0).getScore(), 0.0001);
+            assertEquals("memory1", resp.getResults().get(0).getRecord().getContent());
+            assertEquals("memory1", resp.getRecords().get(0).getContent());
         }
 
         @Test
@@ -996,6 +998,426 @@ class MemoryModelTest {
                     .withMemoryExtractMaxMessages(20)
                     .withTags(List.of(Map.of("key", "environment", "value", "test")))
                     .withMemoryStrategiesBuiltin(List.of("semantic"));
+        }
+    }
+
+    // ============================================================
+    // Session / Message model extensions (scope, auth, cursor)
+    // ============================================================
+
+    @Nested
+    class SessionModelExtensionTests {
+
+        @Test
+        void sessionInfoDeserializesApiKeyAndScope() throws Exception {
+            String json = "{\"id\":\"sess-1\",\"api_key\":\"session-key\","
+                    + "\"scope\":{\"actor_id\":\"actor-1\",\"project_id\":\"p-1\"}}";
+            SessionInfo info = JsonUtils.MAPPER.readValue(json, SessionInfo.class);
+            assertEquals("session-key", info.getApiKey());
+            assertEquals("actor-1", info.getScope().get("actor_id"));
+            assertEquals("p-1", info.getScope().get("project_id"));
+        }
+
+        @Test
+        void createSessionRequestRoundTripsAuthAndScope() throws Exception {
+            CreateMemorySessionRequest req = new CreateMemorySessionRequest()
+                    .withId("sess-1")
+                    .withEnableSessionAuth(true)
+                    .withScope(Map.of("project_id", "p-12345"));
+            String json = JsonUtils.toJson(req);
+            assertTrue(json.contains("\"enable_session_auth\":true"));
+            assertTrue(json.contains("\"scope\":{\"project_id\":\"p-12345\"}"));
+            assertFalse(json.contains("actor_id"));
+
+            CreateMemorySessionRequest back = JsonUtils.MAPPER.readValue(json, CreateMemorySessionRequest.class);
+            assertEquals(Boolean.TRUE, back.getEnableSessionAuth());
+            assertEquals("p-12345", back.getScope().get("project_id"));
+        }
+    }
+
+    @Nested
+    class MessageModelExtensionTests {
+
+        @Test
+        void messageInfoDeserializesSkipExtract() throws Exception {
+            String json = "{\"id\":\"m1\",\"skip_extract\":true}";
+            MessageInfo info = JsonUtils.MAPPER.readValue(json, MessageInfo.class);
+            assertEquals(Boolean.TRUE, info.getSkipExtract());
+        }
+
+        @Test
+        void messageListResponseDeserializesCursorFields() throws Exception {
+            String json = "{\"items\":[],\"total\":3,\"limit\":2,\"offset\":0,"
+                    + "\"next_cursor\":\"opaque-token\",\"has_more\":true}";
+            MessageListResponse resp = JsonUtils.MAPPER.readValue(json, MessageListResponse.class);
+            assertEquals("opaque-token", resp.getNextCursor());
+            assertEquals(Boolean.TRUE, resp.getHasMore());
+        }
+
+        @Test
+        void textMessageToDictIncludesIdAndSkipExtract() {
+            TextMessage msg = new TextMessage("user", "Hello");
+            msg.setId("fixed-msg-id");
+            msg.setSkipExtract(true);
+            Map<String, Object> dict = msg.toDict();
+            assertEquals("fixed-msg-id", dict.get("id"));
+            assertEquals(Boolean.TRUE, dict.get("skip_extract"));
+        }
+
+        @Test
+        void textMessageToDictOmitsIdAndSkipExtractWhenUnset() {
+            Map<String, Object> dict = new TextMessage("user", "Hello").toDict();
+            assertFalse(dict.containsKey("id"));
+            assertFalse(dict.containsKey("skip_extract"));
+        }
+
+        @Test
+        void toolCallMessageToDictIncludesMessageIdAndSkipExtract() {
+            ToolCallMessage msg = new ToolCallMessage("call-1", "search", "{}");
+            msg.setMessageId("msg-1");
+            msg.setSkipExtract(false);
+            Map<String, Object> dict = msg.toDict();
+            assertEquals("msg-1", dict.get("id"));
+            assertEquals(Boolean.FALSE, dict.get("skip_extract"));
+        }
+
+        @Test
+        void toolResultMessageToDictIncludesMessageIdAndSkipExtract() {
+            ToolResultMessage msg = new ToolResultMessage("call-1", "result");
+            msg.setMessageId("msg-2");
+            msg.setSkipExtract(true);
+            Map<String, Object> dict = msg.toDict();
+            assertEquals("msg-2", dict.get("id"));
+            assertEquals(Boolean.TRUE, dict.get("skip_extract"));
+        }
+
+        @Test
+        void messageRequestToDictIncludesIdAndSkipExtract() {
+            MessageRequest request = new MessageRequest(
+                    "user", List.of(Map.of("type", "text", "text", "hello")))
+                    .withId("msg-3")
+                    .withSkipExtract(true);
+            Map<String, Object> dict = request.toDict();
+            assertEquals("msg-3", dict.get("id"));
+            assertEquals(Boolean.TRUE, dict.get("skip_extract"));
+        }
+
+        @Test
+        void addMessagesRequestSerializesCustomExtractPrompt() {
+            AddMessagesRequest req = new AddMessagesRequest()
+                    .withMessages(List.of(new TextMessage("user", "hi").toDict()))
+                    .withCustomExtractPrompt("Focus on preferences; ignore greetings");
+            String json = JsonUtils.toJson(req);
+            assertTrue(json.contains("\"custom_extract_prompt\":\"Focus on preferences; ignore greetings\""));
+        }
+
+        @Test
+        void addMessagesRequestOmitsCustomExtractPromptWhenNull() {
+            AddMessagesRequest req = new AddMessagesRequest()
+                    .withMessages(List.of(new TextMessage("user", "hi").toDict()));
+            assertFalse(JsonUtils.toJson(req).contains("custom_extract_prompt"));
+        }
+    }
+
+    @Nested
+    class MemoryModelExtensionTests {
+
+        @Test
+        void memoryInfoDeserializesMetaAndScope() throws Exception {
+            String json = "{\"id\":\"mem-1\",\"content\":\"c\","
+                    + "\"meta\":{\"fact\":\"preference\"},"
+                    + "\"scope\":{\"actor_id\":\"a-1\",\"project_id\":\"p-1\"}}";
+            MemoryInfo info = JsonUtils.MAPPER.readValue(json, MemoryInfo.class);
+            assertEquals("preference", ((Map<?, ?>) info.getMeta()).get("fact"));
+            assertEquals("a-1", info.getScope().get("actor_id"));
+        }
+
+        @Test
+        void memorySearchFilterToDictIncludesNewFields() {
+            MemorySearchFilter filter = new MemorySearchFilter();
+            filter.setQuery("q");
+            filter.setOnlyActived(true);
+            filter.setRerank(false);
+            filter.setScope(Map.of("actor_id", "a-1"));
+            Map<String, Object> dict = filter.toDict();
+            assertEquals(Boolean.TRUE, dict.get("only_actived"));
+            assertEquals(Boolean.FALSE, dict.get("rerank"));
+            assertEquals(Map.of("actor_id", "a-1"), dict.get("scope"));
+        }
+
+        @Test
+        void memorySearchFilterToDictOmitsNewFieldsWhenUnset() {
+            MemorySearchFilter filter = new MemorySearchFilter();
+            filter.setQuery("q");
+            Map<String, Object> dict = filter.toDict();
+            assertFalse(dict.containsKey("only_actived"));
+            assertFalse(dict.containsKey("rerank"));
+            assertFalse(dict.containsKey("scope"));
+        }
+
+        @Test
+        void memoryListFilterToDictSerializesScopeAsJson() {
+            MemoryListFilter filter = new MemoryListFilter();
+            filter.setMemoryType("memory");
+            filter.setScope(Map.of("actor_id", "a-1"));
+            Map<String, Object> dict = filter.toDict();
+            assertEquals("memory", dict.get("memory_type"));
+            // The list API takes scope as a URL-encoded JSON string, not a map
+            assertEquals("{\"actor_id\":\"a-1\"}", dict.get("scope"));
+        }
+    }
+
+    // ============================================================
+    // Memory record requests
+    // ============================================================
+
+    @Nested
+    class CreateMemoryRequestTests {
+
+        @Test
+        void serializationOmitsNullsAndKeepsScopeMap() {
+            CreateMemoryRequest req = new CreateMemoryRequest()
+                    .withContent("User prefers Java")
+                    .withStrategyType("semantic")
+                    .withStrategyId("456e7890-e89b-12d3-a456-426614174000")
+                    .withMeta(Map.of("category", "skills"))
+                    .withScope(Map.of("actor_id", "user-1"));
+            String json = JsonUtils.toJson(req);
+            assertTrue(json.contains("\"strategy_type\":\"semantic\""));
+            assertTrue(json.contains("\"meta\":{\"category\":\"skills\"}"));
+            assertTrue(json.contains("\"scope\":{\"actor_id\":\"user-1\"}"));
+            assertFalse(json.contains("session_id"));
+            assertFalse(json.contains("assistant_id"));
+        }
+
+        @Test
+        void toStringRedactsContent() {
+            CreateMemoryRequest req = new CreateMemoryRequest()
+                    .withContent("unit-sensitive-marker");
+            assertFalse(req.toString().contains("unit-sensitive-marker"));
+            assertTrue(req.toString().contains("length=21"));
+        }
+
+        @Test
+        void equalityAndHashCode() {
+            CreateMemoryRequest a = new CreateMemoryRequest()
+                    .withContent("c").withStrategyType("s").withStrategyId("id");
+            CreateMemoryRequest b = new CreateMemoryRequest()
+                    .withContent("c").withStrategyType("s").withStrategyId("id");
+            assertEquals(a, b);
+            assertNotEquals(a, b.withContent("other"));
+        }
+    }
+
+    @Nested
+    class UpdateMemoryRequestTests {
+
+        @Test
+        void serializationSendsContentAndMeta() {
+            UpdateMemoryRequest req = new UpdateMemoryRequest()
+                    .withContent("updated")
+                    .withMeta(Map.of("fact", "updated"));
+            String json = JsonUtils.toJson(req);
+            assertTrue(json.contains("\"content\":\"updated\""));
+            assertTrue(json.contains("\"fact\":\"updated\""));
+        }
+
+        @Test
+        void serializationOmitsNulls() {
+            String json = JsonUtils.toJson(new UpdateMemoryRequest().withContent("only-content"));
+            assertTrue(json.contains("\"content\":\"only-content\""));
+            assertFalse(json.contains("meta"));
+        }
+    }
+
+    // ============================================================
+    // Profile memories
+    // ============================================================
+
+    @Nested
+    class ProfileMemModelTests {
+
+        @Test
+        void profileMemValueSerializesNameAndValue() {
+            ProfileMemValue value = new ProfileMemValue("preferred_language", "java");
+            String json = JsonUtils.toJson(value);
+            assertEquals("{\"name\":\"preferred_language\",\"value\":\"java\"}", json);
+        }
+
+        @Test
+        void createProfileMemRequestSerializesWireFormat() {
+            CreateProfileMemRequest req = new CreateProfileMemRequest()
+                    .withTemplateId("456e7890-e89b-12d3-a456-426614174000")
+                    .withScope("actor_id:user-12345;session_id:session-1")
+                    .withSchema(List.of(new ProfileMemValue("preferred_language", "java")));
+            String json = JsonUtils.toJson(req);
+            assertEquals("{\"template_id\":\"456e7890-e89b-12d3-a456-426614174000\","
+                            + "\"scope\":\"actor_id:user-12345;session_id:session-1\","
+                            + "\"schema\":[{\"name\":\"preferred_language\",\"value\":\"java\"}]}",
+                    json);
+        }
+
+        @Test
+        void updateProfileMemRequestSerializesSchema() {
+            UpdateProfileMemRequest req = new UpdateProfileMemRequest()
+                    .withSchema(List.of(
+                            new ProfileMemValue("preferred_language", "go"),
+                            new ProfileMemValue("response_style", "concise")));
+            String json = JsonUtils.toJson(req);
+            assertTrue(json.contains("\"name\":\"preferred_language\""));
+            assertTrue(json.contains("\"value\":\"go\""));
+            assertTrue(json.contains("\"name\":\"response_style\""));
+        }
+
+        @Test
+        void profileMemInfoDeserializesWireExample() throws Exception {
+            String json = "{\"profile_id\":\"9f1c-4d5e\",\"space_id\":\"123e-4567\","
+                    + "\"template_id\":\"456e-7890\","
+                    + "\"scope\":\"actor_id:user-12345;session_id:session-1\","
+                    + "\"schema\":[{"
+                    + "\"name\":\"preferred_language\",\"type\":\"enum\","
+                    + "\"description\":\"偏好编程语言\",\"updatable\":true,"
+                    + "\"options\":[\"java\",\"python\",\"go\"],\"value\":\"java\"}],"
+                    + "\"created_at\":\"2026-11-04T08:00:00Z\"}";
+            ProfileMemInfo info = JsonUtils.MAPPER.readValue(json, ProfileMemInfo.class);
+            assertEquals("9f1c-4d5e", info.getProfileId());
+            assertEquals("actor_id:user-12345;session_id:session-1", info.getScope());
+            assertEquals(1, info.getSchema().size());
+            ProfileMemSchema attr = info.getSchema().get(0);
+            assertEquals("enum", attr.getType());
+            assertEquals(Boolean.TRUE, attr.getUpdatable());
+            assertEquals(List.of("java", "python", "go"), attr.getOptions());
+            assertEquals("java", attr.getValue());
+            assertEquals("2026-11-04T08:00:00Z", info.getCreatedAt());
+        }
+
+        @Test
+        void profileMemListResponseDeserializesWireExample() throws Exception {
+            String json = "{\"items\":[{\"profile_id\":\"p-1\"},{\"profile_id\":\"p-2\"}],"
+                    + "\"size\":2,\"total\":5}";
+            ProfileMemListResponse resp = JsonUtils.MAPPER.readValue(json, ProfileMemListResponse.class);
+            assertEquals(2, resp.getItems().size());
+            assertEquals(2, resp.getSize());
+            assertEquals(5, resp.getTotal());
+        }
+
+        @Test
+        void profileMemListFilterToDict() {
+            ProfileMemListFilter filter = new ProfileMemListFilter()
+                    .withTemplateId("t-1")
+                    .withScope("actor_id:a-1")
+                    .withStartTime(1705312980000L)
+                    .withEndTime(1705399380000L);
+            Map<String, Object> dict = filter.toDict();
+            assertEquals("t-1", dict.get("template_id"));
+            assertEquals("actor_id:a-1", dict.get("scope"));
+            assertEquals(1705312980000L, dict.get("start_time"));
+            assertEquals(1705399380000L, dict.get("end_time"));
+        }
+
+        @Test
+        void profileMemListFilterToDictOmitsNulls() {
+            assertTrue(new ProfileMemListFilter().toDict().isEmpty());
+        }
+    }
+
+    // ============================================================
+    // Profile templates
+    // ============================================================
+
+    @Nested
+    class ProfileTemplateModelTests {
+
+        @Test
+        void profileTemplateSchemaSerializes() {
+            ProfileTemplateSchema schema = new ProfileTemplateSchema("preferred_language", "enum")
+                    .withDescription("偏好编程语言")
+                    .withUpdatable(true)
+                    .withOptions(List.of("java", "python", "go"));
+            String json = JsonUtils.toJson(schema);
+            assertTrue(json.contains("\"name\":\"preferred_language\""));
+            assertTrue(json.contains("\"type\":\"enum\""));
+            assertTrue(json.contains("\"options\":[\"java\",\"python\",\"go\"]"));
+        }
+
+        @Test
+        void createProfileTemplateRequestSerializesWireFormat() {
+            CreateProfileTemplateRequest req = new CreateProfileTemplateRequest()
+                    .withName("user-profile")
+                    .withScopeKeys(List.of("actor_id", "session_id"))
+                    .withPrompt("只记录长期稳定的画像事实")
+                    .withSchema(List.of(
+                            new ProfileTemplateSchema("preferred_language", "enum")
+                                    .withUpdatable(true)
+                                    .withOptions(List.of("java", "python")),
+                            new ProfileTemplateSchema("response_style", "text")))
+                    .withEnabled(true);
+            String json = JsonUtils.toJson(req);
+            assertTrue(json.contains("\"scope_keys\":[\"actor_id\",\"session_id\"]"));
+            assertTrue(json.contains("\"enabled\":true"));
+            assertTrue(json.contains("\"name\":\"user-profile\""));
+        }
+
+        @Test
+        void createProfileTemplateRequestOmitsOptionalNulls() {
+            CreateProfileTemplateRequest req = new CreateProfileTemplateRequest()
+                    .withName("n")
+                    .withScopeKeys(List.of("actor_id"))
+                    .withPrompt("p")
+                    .withSchema(List.of(new ProfileTemplateSchema("a", "text")));
+            String json = JsonUtils.toJson(req);
+            assertFalse(json.contains("description"));
+            assertFalse(json.contains("enabled"));
+        }
+
+        @Test
+        void updateProfileTemplateRequestSerializesOnlySetFields() {
+            UpdateProfileTemplateRequest req = new UpdateProfileTemplateRequest()
+                    .withEnabled(false);
+            String json = JsonUtils.toJson(req);
+            assertEquals("{\"enabled\":false}", json);
+        }
+
+        @Test
+        void profileTemplateInfoDeserializesWireExample() throws Exception {
+            String json = "{\"template_id\":\"456e-7890\",\"space_id\":\"123e-4567\","
+                    + "\"name\":\"user-profile\",\"scope_keys\":[\"actor_id\",\"session_id\"],"
+                    + "\"description\":\"desc\",\"prompt\":\"prompt text\","
+                    + "\"schema\":[{\"name\":\"preferred_language\",\"type\":\"enum\","
+                    + "\"options\":[\"java\"]}],\"enabled\":true,"
+                    + "\"created_at\":\"2026-01-18T10:00:00.000Z\","
+                    + "\"updated_at\":\"2026-01-18T10:00:00.000Z\"}";
+            ProfileTemplateInfo info = JsonUtils.MAPPER.readValue(json, ProfileTemplateInfo.class);
+            assertEquals("456e-7890", info.getTemplateId());
+            assertEquals(List.of("actor_id", "session_id"), info.getScopeKeys());
+            assertEquals("prompt text", info.getPrompt());
+            assertEquals(Boolean.TRUE, info.getEnabled());
+            assertEquals(1, info.getSchema().size());
+            assertEquals(List.of("java"), info.getSchema().get(0).getOptions());
+        }
+
+        @Test
+        void profileTemplateListResponseDeserializesWireExample() throws Exception {
+            String json = "{\"items\":[{\"template_id\":\"t-1\",\"enabled\":true,"
+                    + "\"scope_keys\":[\"actor_id\"]}],"
+                    + "\"size\":1,\"total\":1}";
+            ProfileTemplateListResponse resp = JsonUtils.MAPPER.readValue(json, ProfileTemplateListResponse.class);
+            assertEquals(1, resp.getItems().size());
+            assertEquals("t-1", resp.getItems().get(0).getTemplateId());
+            assertEquals(Boolean.TRUE, resp.getItems().get(0).getEnabled());
+            assertEquals(List.of("actor_id"), resp.getItems().get(0).getScopeKeys());
+            assertEquals(1, resp.getSize());
+            assertEquals(1, resp.getTotal());
+        }
+
+        @Test
+        void profileTemplateListFilterJoinsScopeKeys() {
+            ProfileTemplateListFilter filter = new ProfileTemplateListFilter()
+                    .withTemplateId("t-1")
+                    .withScopeKeys(List.of("actor_id", "session_id"));
+            Map<String, Object> dict = filter.toDict();
+            assertEquals("t-1", dict.get("template_id"));
+            assertEquals("actor_id,session_id", dict.get("scope_keys"));
         }
     }
 }

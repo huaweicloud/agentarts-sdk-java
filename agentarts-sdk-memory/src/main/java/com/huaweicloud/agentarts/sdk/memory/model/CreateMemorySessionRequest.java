@@ -12,7 +12,9 @@ public class CreateMemorySessionRequest {
     @JsonProperty("id") private String id;
     @JsonProperty("actor_id") private String actorId;
     @JsonProperty("assistant_id") private String assistantId;
+    @JsonProperty("enable_session_auth") private Boolean enableSessionAuth;
     @JsonProperty("meta") private Map<String, Object> meta;
+    @JsonProperty("scope") private Map<String, String> scope;
 
     public CreateMemorySessionRequest() {}
 
@@ -28,9 +30,21 @@ public class CreateMemorySessionRequest {
     public void setAssistantId(String assistantId) { this.assistantId = assistantId; }
     public CreateMemorySessionRequest withAssistantId(String assistantId) { this.assistantId = assistantId; return this; }
 
+    /** Whether to enable session-level permission isolation (response then carries api_key). */
+    public Boolean getEnableSessionAuth() { return enableSessionAuth; }
+    public void setEnableSessionAuth(Boolean enableSessionAuth) { this.enableSessionAuth = enableSessionAuth; }
+    public CreateMemorySessionRequest withEnableSessionAuth(Boolean enableSessionAuth) {
+        this.enableSessionAuth = enableSessionAuth;
+        return this;
+    }
+
     public Map<String, Object> getMeta() { return meta; }
     public void setMeta(Map<String, Object> meta) { this.meta = meta; }
     public CreateMemorySessionRequest withMeta(Map<String, Object> meta) { this.meta = meta; return this; }
+
+    public Map<String, String> getScope() { return scope; }
+    public void setScope(Map<String, String> scope) { this.scope = scope; }
+    public CreateMemorySessionRequest withScope(Map<String, String> scope) { this.scope = scope; return this; }
 
     @Override
     public boolean equals(Object o) {
@@ -39,12 +53,14 @@ public class CreateMemorySessionRequest {
         return Objects.equals(id, that.id)
                 && Objects.equals(actorId, that.actorId)
                 && Objects.equals(assistantId, that.assistantId)
-                && Objects.equals(meta, that.meta);
+                && Objects.equals(enableSessionAuth, that.enableSessionAuth)
+                && Objects.equals(meta, that.meta)
+                && Objects.equals(scope, that.scope);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(id, actorId, assistantId, meta);
+        return Objects.hash(id, actorId, assistantId, enableSessionAuth, meta, scope);
     }
 
     @Override

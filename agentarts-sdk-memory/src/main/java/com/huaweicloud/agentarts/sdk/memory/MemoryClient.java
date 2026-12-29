@@ -23,13 +23,19 @@ import reactor.core.publisher.Mono;
  * <ul>
  *   <li>{@link #createSpace} / {@link #getSpace} / {@link #listSpaces}</li>
  *   <li>{@link #updateSpace} / {@link #deleteSpace} / {@link #createApiKey}</li>
+ *   <li>{@link #createProfileTemplate} / {@link #listProfileTemplates} / {@link #getProfileTemplate}</li>
+ *   <li>{@link #updateProfileTemplate} / {@link #deleteProfileTemplate}</li>
  * </ul>
  *
  * <h2>Data Plane (API Key auth):</h2>
  * <ul>
- *   <li>{@link #createMemorySession} / {@link #addMessages} / {@link #getLastKMessages}</li>
+ *   <li>{@link #createMemorySession} / {@link #listMemorySessions} / {@link #getMemorySession}</li>
+ *   <li>{@link #deleteMemorySession} / {@link #addMessages} / {@link #getLastKMessages}</li>
  *   <li>{@link #getMessage} / {@link #listMessages} / {@link #searchMemories}</li>
  *   <li>{@link #getMemory} / {@link #listMemories} / {@link #deleteMemory}</li>
+ *   <li>{@link #createMemory} / {@link #updateMemory}</li>
+ *   <li>{@link #createProfileMem} / {@link #listProfileMems} / {@link #getProfileMem}</li>
+ *   <li>{@link #updateProfileMem} / {@link #deleteProfileMem}</li>
  * </ul>
  */
 public class MemoryClient implements AutoCloseable {
@@ -306,9 +312,57 @@ public class MemoryClient implements AutoCloseable {
         return createMemorySessionAsync(spaceId, id, actorId, assistantId, meta).block();
     }
 
+    /**
+     * Create a memory session with session auth and scope (Data Plane).
+     *
+     * <p>When {@code enableSessionAuth} is true the response carries a session
+     * API key (see {@link SessionInfo#getApiKey()}). {@code scope} assigns the
+     * session's business collection dimensions.</p>
+     */
+    public SessionInfo createMemorySession(
+            String spaceId,
+            String id,
+            String actorId,
+            String assistantId,
+            Map<String, Object> meta,
+            Boolean enableSessionAuth,
+            Map<String, String> scope) {
+        return createMemorySessionAsync(
+                spaceId, id, actorId, assistantId, meta, enableSessionAuth, scope).block();
+    }
+
     /** Create a memory session with auto-generated ID (Data Plane). */
     public SessionInfo createMemorySession(String spaceId) {
         return createMemorySession(spaceId, null, null, null);
+    }
+
+    /**
+     * List sessions of a space with pagination and optional filters (Data Plane).
+     *
+     * @param spaceId space ID
+     * @param limit   page size (1-100, server default 20)
+     * @param offset  page offset (from 0)
+     * @param filters optional actor / session-ID filters
+     * @return paginated session list
+     */
+    public SessionListResponse listMemorySessions(
+            String spaceId, int limit, int offset, SessionListFilter filters) {
+        return listMemorySessionsAsync(spaceId, limit, offset, filters).block();
+    }
+
+    /** List sessions with default pagination (limit=20, offset=0, Data Plane). */
+    public SessionListResponse listMemorySessions(String spaceId) {
+        return listMemorySessions(spaceId, 20, 0, null);
+    }
+
+    /** Get a single session by ID (Data Plane). */
+    public SessionInfo getMemorySession(String spaceId, String sessionId) {
+        return getMemorySessionAsync(spaceId, sessionId).block();
+    }
+
+    /** Delete a session by ID (Data Plane). */
+    public void deleteMemorySession(String spaceId, String sessionId) {
+        deleteMemorySessionAsync(spaceId, sessionId).block();
     }
 
     // ========================
@@ -334,8 +388,38 @@ public class MemoryClient implements AutoCloseable {
                 idempotencyKey, isForceExtract).block();
     }
 
+    /**
+     * Add messages to a session (Data Plane).
+     *
+     * @param spaceId            space ID
+     * @param sessionId          session ID
+     * @param messages           list of TextMessage, ToolCallMessage, or ToolResultMessage
+     * @param timestamp          optional message timestamp
+     * @param idempotencyKey     optional idempotency key
+     * @param isForceExtract     whether to force memory extraction
+     * @param customExtractPrompt optional custom extraction instruction appended to the
+     *                            strategy; server-side rule: requires
+     *                            {@code isForceExtract=true}, omit otherwise
+     * @return batch response with added messages
+     */
+    public MessageBatchResponse addMessages(String spaceId, String sessionId,
+                                              List<?> messages,
+                                              Long timestamp, String idempotencyKey,
+                                              boolean isForceExtract, String customExtractPrompt) {
+        return addMessagesAsync(spaceId, sessionId, messages, timestamp,
+                idempotencyKey, isForceExtract, customExtractPrompt).block();
+    }
+
+    /** Add messages with a custom extraction prompt (forces extraction, as the
+     *  server requires {@code is_force_extract=true} together with the prompt). */
+    public MessageBatchResponse addMessages(String spaceId, String sessionId,
+                                              List<?> messages, String customExtractPrompt) {
+        return addMessages(spaceId, sessionId, messages, null, null, true, customExtractPrompt);
+    }
+
     private static AddMessagesRequest buildAddMessagesRequest(
-            List<?> messages, Long timestamp, String idempotencyKey, boolean isForceExtract) {
+            List<?> messages, Long timestamp, String idempotencyKey, boolean isForceExtract,
+            String customExtractPrompt) {
         if (messages == null || messages.isEmpty()) {
             throw new IllegalArgumentException("messages must not be null or empty");
         }
@@ -368,7 +452,8 @@ public class MemoryClient implements AutoCloseable {
                 .withMessages(msgDicts)
                 .withTimestamp(timestamp)
                 .withIdempotencyKey(idempotencyKey)
-                .withIsForceExtract(isForceExtract);
+                .withIsForceExtract(isForceExtract)
+                .withCustomExtractPrompt(customExtractPrompt);
     }
 
     /** Add messages with default options (Data Plane). */
@@ -391,7 +476,27 @@ public class MemoryClient implements AutoCloseable {
         return listMessagesAsync(spaceId, sessionId, limit, offset).block();
     }
 
-    /** List messages with default pagination (Data Plane). */
+    /**
+     * List messages with pagination, ordering and cursor pagination (Data Plane).
+     *
+     * <p>Pass the previous page's {@link MessageListResponse#getNextCursor()} as
+     * {@code filters.cursor} to page through; stop when
+     * {@link MessageListResponse#getHasMore()} is false.</p>
+     */
+    public MessageListResponse listMessages(
+            String spaceId, String sessionId, int limit, int offset, MessageListFilter filters) {
+        return listMessagesAsync(spaceId, sessionId, limit, offset, filters).block();
+    }
+
+    /**
+     * List messages with default pagination (Data Plane).
+     *
+     * @deprecated The space-level messages path is not part of the official API —
+     *             messages are always scoped to a session. Use
+     *             {@link #listMessages(String, String, int, int)} or
+     *             {@link #listMessages(String, String, int, int, MessageListFilter)}.
+     */
+    @Deprecated
     public MessageListResponse listMessages(String spaceId) {
         return listMessages(spaceId, null, 10, 0);
     }
@@ -431,8 +536,252 @@ public class MemoryClient implements AutoCloseable {
     }
 
     // ========================
+    // Data Plane: Memory records
+    // ========================
+
+    /**
+     * Create a long-term memory record directly (Data Plane).
+     *
+     * <p>Requires {@code content} (1-16000 chars), {@code strategyType} and
+     * {@code strategyId}; see {@link CreateMemoryRequest}.</p>
+     */
+    public MemoryInfo createMemory(String spaceId, CreateMemoryRequest request) {
+        return createMemoryAsync(spaceId, request).block();
+    }
+
+    /**
+     * Update a memory record (Data Plane). At least one of
+     * {@code content} or {@code meta} must be set.
+     */
+    public MemoryInfo updateMemory(String spaceId, String memoryId, UpdateMemoryRequest request) {
+        return updateMemoryAsync(spaceId, memoryId, request).block();
+    }
+
+    // ========================
+    // Data Plane: Profile memories
+    // ========================
+
+    /**
+     * Create a profile memory from a template (Data Plane).
+     *
+     * <p>Requires {@code templateId}, a {@code scope} locator string of
+     * {@code "dimension:value"} pairs joined with {@code ;} (key set must equal
+     * the template's scope keys) and a non-empty {@code schema} of
+     * {@link ProfileMemValue} items.</p>
+     */
+    public ProfileMemInfo createProfileMem(String spaceId, CreateProfileMemRequest request) {
+        return createProfileMemAsync(spaceId, request).block();
+    }
+
+    /**
+     * List profile memories with pagination and optional filters (Data Plane).
+     *
+     * @param filters optional template / scope / time-range filters
+     */
+    public ProfileMemListResponse listProfileMems(
+            String spaceId, int limit, int offset, ProfileMemListFilter filters) {
+        return listProfileMemsAsync(spaceId, limit, offset, filters).block();
+    }
+
+    /** List profile memories with default pagination (Data Plane). */
+    public ProfileMemListResponse listProfileMems(String spaceId) {
+        return listProfileMems(spaceId, 20, 0, null);
+    }
+
+    /** Get a profile memory by ID (Data Plane). */
+    public ProfileMemInfo getProfileMem(String spaceId, String profileId) {
+        return getProfileMemAsync(spaceId, profileId).block();
+    }
+
+    /** Update profile memory attribute values (Data Plane). */
+    public ProfileMemInfo updateProfileMem(
+            String spaceId, String profileId, UpdateProfileMemRequest request) {
+        return updateProfileMemAsync(spaceId, profileId, request).block();
+    }
+
+    /** Delete a profile memory by ID (Data Plane). */
+    public void deleteProfileMem(String spaceId, String profileId) {
+        deleteProfileMemAsync(spaceId, profileId).block();
+    }
+
+    // ========================
+    // Control Plane: Profile templates
+    // ========================
+
+    /**
+     * Create a profile template (Control Plane, AK/SK signed).
+     *
+     * <p>Requires {@code name}, {@code scopeKeys} (1-8 non-repeating dimension
+     * names), {@code prompt} and {@code schema} (1-200 attribute definitions);
+     * see {@link CreateProfileTemplateRequest}.</p>
+     */
+    public ProfileTemplateInfo createProfileTemplate(
+            String spaceId, CreateProfileTemplateRequest request) {
+        return createProfileTemplateAsync(spaceId, request).block();
+    }
+
+    /**
+     * List profile templates with pagination and optional filters (Control Plane).
+     * Returns summaries without {@code prompt}/{@code schema}; the server-side
+     * {@code limit} range is 1-20 (default 20).
+     */
+    public ProfileTemplateListResponse listProfileTemplates(
+            String spaceId, int limit, int offset, ProfileTemplateListFilter filters) {
+        return listProfileTemplatesAsync(spaceId, limit, offset, filters).block();
+    }
+
+    /** List profile templates with default pagination (Control Plane). */
+    public ProfileTemplateListResponse listProfileTemplates(String spaceId) {
+        return listProfileTemplates(spaceId, 20, 0, null);
+    }
+
+    /** Get a profile template with full detail by ID (Control Plane). */
+    public ProfileTemplateInfo getProfileTemplate(String spaceId, String templateId) {
+        return getProfileTemplateAsync(spaceId, templateId).block();
+    }
+
+    /**
+     * Update a profile template (Control Plane). Null fields are not updated;
+     * {@code scopeKeys}/{@code schema} replace wholesale when present.
+     */
+    public ProfileTemplateInfo updateProfileTemplate(
+            String spaceId, String templateId, UpdateProfileTemplateRequest request) {
+        return updateProfileTemplateAsync(spaceId, templateId, request).block();
+    }
+
+    /** Delete a profile template by ID (Control Plane).
+     *
+     *  <p>The template must be disabled first — update it with
+     *  {@code enabled=false} before deleting.</p>
+     */
+    public void deleteProfileTemplate(String spaceId, String templateId) {
+        deleteProfileTemplateAsync(spaceId, templateId).block();
+    }
+
+    // ========================
     // Helpers
     // ========================
+
+    private static void requireNonBlank(String value, String field) {
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException(field + " must not be null or blank");
+        }
+    }
+
+    private static void validateCreateMemoryRequest(CreateMemoryRequest request) {
+        if (request == null) {
+            throw new IllegalArgumentException("request must not be null");
+        }
+        requireNonBlank(request.getContent(), "content");
+        if (request.getContent().length() > 16000) {
+            throw new IllegalArgumentException("content length must be 1-16000");
+        }
+        requireNonBlank(request.getStrategyType(), "strategyType");
+        requireNonBlank(request.getStrategyId(), "strategyId");
+    }
+
+    private static void validateUpdateMemoryRequest(UpdateMemoryRequest request) {
+        if (request == null) {
+            throw new IllegalArgumentException("request must not be null");
+        }
+        if (request.getContent() == null && request.getMeta() == null) {
+            throw new IllegalArgumentException("at least one of content or meta must be set");
+        }
+        if (request.getContent() != null) {
+            requireNonBlank(request.getContent(), "content");
+        }
+    }
+
+    /** Profile scope locator: "dimension:value" pairs joined with ';', 1-8 pairs. */
+    private static void validateProfileScope(String scope) {
+        requireNonBlank(scope, "scope");
+        String[] pairs = scope.split(";");
+        if (pairs.length > 8) {
+            throw new IllegalArgumentException("scope must contain 1-8 dimension pairs");
+        }
+        for (String pair : pairs) {
+            int sep = pair.indexOf(':');
+            if (sep <= 0 || sep == pair.length() - 1) {
+                throw new IllegalArgumentException(
+                        "scope must be \"dimension:value\" pairs joined with ';' — bad pair: '" + pair + "'");
+            }
+        }
+    }
+
+    private static void validateProfileMemValues(List<ProfileMemValue> schema) {
+        if (schema == null || schema.isEmpty()) {
+            throw new IllegalArgumentException("schema must not be null or empty");
+        }
+        if (schema.size() > 200) {
+            throw new IllegalArgumentException("schema supports at most 200 items");
+        }
+        for (ProfileMemValue item : schema) {
+            if (item == null || item.getName() == null || item.getName().isBlank()
+                    || item.getValue() == null) {
+                throw new IllegalArgumentException(
+                        "each schema item requires a non-blank name and a non-null value");
+            }
+        }
+    }
+
+    private static void validateProfileTemplateSchema(List<ProfileTemplateSchema> schema) {
+        if (schema == null || schema.isEmpty()) {
+            throw new IllegalArgumentException("schema must not be null or empty");
+        }
+        if (schema.size() > 200) {
+            throw new IllegalArgumentException("schema supports at most 200 items");
+        }
+        for (ProfileTemplateSchema item : schema) {
+            if (item == null || item.getName() == null || item.getName().isBlank()
+                    || item.getType() == null || item.getType().isBlank()) {
+                throw new IllegalArgumentException(
+                        "each schema item requires a non-blank name and type");
+            }
+        }
+    }
+
+    private static void validateScopeKeys(List<String> scopeKeys) {
+        if (scopeKeys == null || scopeKeys.isEmpty()) {
+            throw new IllegalArgumentException("scopeKeys must contain 1-8 dimension names");
+        }
+        if (scopeKeys.size() > 8) {
+            throw new IllegalArgumentException("scopeKeys supports at most 8 entries");
+        }
+        if (new HashSet<>(scopeKeys).size() != scopeKeys.size()) {
+            throw new IllegalArgumentException("scopeKeys must not repeat");
+        }
+    }
+
+    private static void validateCreateProfileMemRequest(CreateProfileMemRequest request) {
+        if (request == null) {
+            throw new IllegalArgumentException("request must not be null");
+        }
+        requireNonBlank(request.getTemplateId(), "templateId");
+        validateProfileScope(request.getScope());
+        validateProfileMemValues(request.getSchema());
+    }
+
+    private static void validateCreateProfileTemplateRequest(CreateProfileTemplateRequest request) {
+        if (request == null) {
+            throw new IllegalArgumentException("request must not be null");
+        }
+        requireNonBlank(request.getName(), "name");
+        requireNonBlank(request.getPrompt(), "prompt");
+        validateScopeKeys(request.getScopeKeys());
+        validateProfileTemplateSchema(request.getSchema());
+    }
+
+    private static void validateUpdateProfileTemplateRequest(UpdateProfileTemplateRequest request) {
+        if (request == null) {
+            throw new IllegalArgumentException("request must not be null");
+        }
+        if (request.getScopeKeys() != null) {
+            validateScopeKeys(request.getScopeKeys());
+        }
+        if (request.getSchema() != null) {
+            validateProfileTemplateSchema(request.getSchema());
+        }
+    }
 
     private static Map<String, List<String>> paginationQuery(int limit, int offset) {
         Map<String, List<String>> query = new LinkedHashMap<>();
@@ -495,12 +844,26 @@ public class MemoryClient implements AutoCloseable {
             String actorId,
             String assistantId,
             Map<String, Object> meta) {
+        return createMemorySessionAsync(spaceId, id, actorId, assistantId, meta, null, null);
+    }
+
+    /** Async variant of {@link #createMemorySession(String, String, String, String, Map, Boolean, Map)}. */
+    public Mono<SessionInfo> createMemorySessionAsync(
+            String spaceId,
+            String id,
+            String actorId,
+            String assistantId,
+            Map<String, Object> meta,
+            Boolean enableSessionAuth,
+            Map<String, String> scope) {
         return Mono.defer(() -> {
             CreateMemorySessionRequest request = new CreateMemorySessionRequest()
                     .withId(id)
                     .withActorId(actorId)
                     .withAssistantId(assistantId)
-                    .withMeta(meta);
+                    .withEnableSessionAuth(enableSessionAuth)
+                    .withMeta(meta)
+                    .withScope(scope);
             String url = "/spaces/" + UrlUtils.encodePathSegment(spaceId, "spaceId")
                     + "/sessions";
             return getDataPlaneClient().post(url, null, request)
@@ -518,9 +881,18 @@ public class MemoryClient implements AutoCloseable {
     public Mono<MessageBatchResponse> addMessagesAsync(String spaceId, String sessionId,
                                                          List<?> messages, Long timestamp,
                                                          String idempotencyKey, boolean isForceExtract) {
+        return addMessagesAsync(spaceId, sessionId, messages, timestamp,
+                idempotencyKey, isForceExtract, null);
+    }
+
+    /** Async variant of {@link #addMessages(String, String, List, Long, String, boolean, String)}. */
+    public Mono<MessageBatchResponse> addMessagesAsync(String spaceId, String sessionId,
+                                                         List<?> messages, Long timestamp,
+                                                         String idempotencyKey, boolean isForceExtract,
+                                                         String customExtractPrompt) {
         return Mono.defer(() -> {
             AddMessagesRequest request = buildAddMessagesRequest(
-                    messages, timestamp, idempotencyKey, isForceExtract);
+                    messages, timestamp, idempotencyKey, isForceExtract, customExtractPrompt);
             String url = "/spaces/" + UrlUtils.encodePathSegment(spaceId, "spaceId")
                     + "/sessions/" + UrlUtils.encodePathSegment(sessionId, "sessionId")
                     + "/messages";
@@ -559,14 +931,26 @@ public class MemoryClient implements AutoCloseable {
     /** Async variant of {@link #listMessages(String, String, int, int)}. */
     public Mono<MessageListResponse> listMessagesAsync(String spaceId, String sessionId,
                                                          int limit, int offset) {
+        return listMessagesAsync(spaceId, sessionId, limit, offset, null);
+    }
+
+    /** Async variant of {@link #listMessages(String, String, int, int, MessageListFilter)}. */
+    public Mono<MessageListResponse> listMessagesAsync(String spaceId, String sessionId,
+                                                         int limit, int offset,
+                                                         MessageListFilter filters) {
         return Mono.defer(() -> {
             String url = sessionId != null
                     ? "/spaces/" + UrlUtils.encodePathSegment(spaceId, "spaceId")
                             + "/sessions/" + UrlUtils.encodePathSegment(sessionId, "sessionId")
                             + "/messages"
                     : "/spaces/" + UrlUtils.encodePathSegment(spaceId, "spaceId") + "/messages";
+            Map<String, List<String>> query = paginationQuery(limit, offset);
+            if (filters != null) {
+                filters.toDict().forEach(
+                        (key, value) -> query.put(key, List.of(String.valueOf(value))));
+            }
             return getDataPlaneClient()
-                    .request("GET", url, null, null, paginationQuery(limit, offset))
+                    .request("GET", url, null, null, query)
                     .map(result -> parseResult(result, MessageListResponse.class));
         });
     }
@@ -623,6 +1007,193 @@ public class MemoryClient implements AutoCloseable {
             String url = "/spaces/" + UrlUtils.encodePathSegment(spaceId, "spaceId")
                     + "/memories/" + UrlUtils.encodePathSegment(memoryId, "memoryId");
             return getDataPlaneClient().delete(url)
+                    .doOnNext(this::ensureSuccess)
+                    .then();
+        });
+    }
+
+    /** Async variant of {@link #listMemorySessions(String, int, int, SessionListFilter)}. */
+    public Mono<SessionListResponse> listMemorySessionsAsync(
+            String spaceId, int limit, int offset, SessionListFilter filters) {
+        return Mono.defer(() -> {
+            Map<String, List<String>> query = paginationQuery(limit, offset);
+            if (filters != null) {
+                filters.toDict().forEach(
+                        (key, value) -> query.put(key, List.of(String.valueOf(value))));
+            }
+            String url = "/spaces/" + UrlUtils.encodePathSegment(spaceId, "spaceId") + "/sessions";
+            return getDataPlaneClient()
+                    .request("GET", url, null, null, query)
+                    .map(result -> parseResult(result, SessionListResponse.class));
+        });
+    }
+
+    /** Async variant of {@link #getMemorySession(String, String)}. */
+    public Mono<SessionInfo> getMemorySessionAsync(String spaceId, String sessionId) {
+        return Mono.defer(() -> {
+            String url = "/spaces/" + UrlUtils.encodePathSegment(spaceId, "spaceId")
+                    + "/sessions/" + UrlUtils.encodePathSegment(sessionId, "sessionId");
+            return getDataPlaneClient().get(url)
+                    .map(result -> parseResult(result, SessionInfo.class));
+        });
+    }
+
+    /** Async variant of {@link #deleteMemorySession(String, String)}. */
+    public Mono<Void> deleteMemorySessionAsync(String spaceId, String sessionId) {
+        return Mono.defer(() -> {
+            String url = "/spaces/" + UrlUtils.encodePathSegment(spaceId, "spaceId")
+                    + "/sessions/" + UrlUtils.encodePathSegment(sessionId, "sessionId");
+            return getDataPlaneClient().delete(url)
+                    .doOnNext(this::ensureSuccess)
+                    .then();
+        });
+    }
+
+    /** Async variant of {@link #createMemory(String, CreateMemoryRequest)}. */
+    public Mono<MemoryInfo> createMemoryAsync(String spaceId, CreateMemoryRequest request) {
+        return Mono.defer(() -> {
+            validateCreateMemoryRequest(request);
+            String url = "/spaces/" + UrlUtils.encodePathSegment(spaceId, "spaceId")
+                    + "/memories";
+            return getDataPlaneClient().post(url, null, request)
+                    .map(result -> parseResult(result, MemoryInfo.class));
+        });
+    }
+
+    /** Async variant of {@link #updateMemory(String, String, UpdateMemoryRequest)}. */
+    public Mono<MemoryInfo> updateMemoryAsync(
+            String spaceId, String memoryId, UpdateMemoryRequest request) {
+        return Mono.defer(() -> {
+            validateUpdateMemoryRequest(request);
+            String url = "/spaces/" + UrlUtils.encodePathSegment(spaceId, "spaceId")
+                    + "/memories/" + UrlUtils.encodePathSegment(memoryId, "memoryId");
+            return getDataPlaneClient().put(url, null, request)
+                    .map(result -> parseResult(result, MemoryInfo.class));
+        });
+    }
+
+    /** Async variant of {@link #createProfileMem(String, CreateProfileMemRequest)}. */
+    public Mono<ProfileMemInfo> createProfileMemAsync(
+            String spaceId, CreateProfileMemRequest request) {
+        return Mono.defer(() -> {
+            validateCreateProfileMemRequest(request);
+            String url = "/spaces/" + UrlUtils.encodePathSegment(spaceId, "spaceId")
+                    + "/profiles";
+            return getDataPlaneClient().post(url, null, request)
+                    .map(result -> parseResult(result, ProfileMemInfo.class));
+        });
+    }
+
+    /** Async variant of {@link #listProfileMems(String, int, int, ProfileMemListFilter)}. */
+    public Mono<ProfileMemListResponse> listProfileMemsAsync(
+            String spaceId, int limit, int offset, ProfileMemListFilter filters) {
+        return Mono.defer(() -> {
+            Map<String, List<String>> query = paginationQuery(limit, offset);
+            if (filters != null) {
+                filters.toDict().forEach(
+                        (key, value) -> query.put(key, List.of(String.valueOf(value))));
+            }
+            String url = "/spaces/" + UrlUtils.encodePathSegment(spaceId, "spaceId")
+                    + "/profiles";
+            return getDataPlaneClient()
+                    .request("GET", url, null, null, query)
+                    .map(result -> parseResult(result, ProfileMemListResponse.class));
+        });
+    }
+
+    /** Async variant of {@link #getProfileMem(String, String)}. */
+    public Mono<ProfileMemInfo> getProfileMemAsync(String spaceId, String profileId) {
+        return Mono.defer(() -> {
+            String url = "/spaces/" + UrlUtils.encodePathSegment(spaceId, "spaceId")
+                    + "/profiles/" + UrlUtils.encodePathSegment(profileId, "profileId");
+            return getDataPlaneClient().get(url)
+                    .map(result -> parseResult(result, ProfileMemInfo.class));
+        });
+    }
+
+    /** Async variant of {@link #updateProfileMem(String, String, UpdateProfileMemRequest)}. */
+    public Mono<ProfileMemInfo> updateProfileMemAsync(
+            String spaceId, String profileId, UpdateProfileMemRequest request) {
+        return Mono.defer(() -> {
+            if (request == null) {
+                throw new IllegalArgumentException("request must not be null");
+            }
+            validateProfileMemValues(request.getSchema());
+            String url = "/spaces/" + UrlUtils.encodePathSegment(spaceId, "spaceId")
+                    + "/profiles/" + UrlUtils.encodePathSegment(profileId, "profileId");
+            return getDataPlaneClient().put(url, null, request)
+                    .map(result -> parseResult(result, ProfileMemInfo.class));
+        });
+    }
+
+    /** Async variant of {@link #deleteProfileMem(String, String)}. */
+    public Mono<Void> deleteProfileMemAsync(String spaceId, String profileId) {
+        return Mono.defer(() -> {
+            String url = "/spaces/" + UrlUtils.encodePathSegment(spaceId, "spaceId")
+                    + "/profiles/" + UrlUtils.encodePathSegment(profileId, "profileId");
+            return getDataPlaneClient().delete(url)
+                    .doOnNext(this::ensureSuccess)
+                    .then();
+        });
+    }
+
+    /** Async variant of {@link #createProfileTemplate(String, CreateProfileTemplateRequest)}. */
+    public Mono<ProfileTemplateInfo> createProfileTemplateAsync(
+            String spaceId, CreateProfileTemplateRequest request) {
+        return Mono.defer(() -> {
+            validateCreateProfileTemplateRequest(request);
+            String url = "/spaces/" + UrlUtils.encodePathSegment(spaceId, "spaceId")
+                    + "/profile-templates";
+            return getControlPlaneClient().post(url, null, request)
+                    .map(result -> parseResult(result, ProfileTemplateInfo.class));
+        });
+    }
+
+    /** Async variant of {@link #listProfileTemplates(String, int, int, ProfileTemplateListFilter)}. */
+    public Mono<ProfileTemplateListResponse> listProfileTemplatesAsync(
+            String spaceId, int limit, int offset, ProfileTemplateListFilter filters) {
+        return Mono.defer(() -> {
+            Map<String, List<String>> query = paginationQuery(limit, offset);
+            if (filters != null) {
+                filters.toDict().forEach(
+                        (key, value) -> query.put(key, List.of(String.valueOf(value))));
+            }
+            String url = "/spaces/" + UrlUtils.encodePathSegment(spaceId, "spaceId")
+                    + "/profile-templates";
+            return getControlPlaneClient()
+                    .request("GET", url, null, null, query)
+                    .map(result -> parseResult(result, ProfileTemplateListResponse.class));
+        });
+    }
+
+    /** Async variant of {@link #getProfileTemplate(String, String)}. */
+    public Mono<ProfileTemplateInfo> getProfileTemplateAsync(String spaceId, String templateId) {
+        return Mono.defer(() -> {
+            String url = "/spaces/" + UrlUtils.encodePathSegment(spaceId, "spaceId")
+                    + "/profile-templates/" + UrlUtils.encodePathSegment(templateId, "templateId");
+            return getControlPlaneClient().get(url)
+                    .map(result -> parseResult(result, ProfileTemplateInfo.class));
+        });
+    }
+
+    /** Async variant of {@link #updateProfileTemplate(String, String, UpdateProfileTemplateRequest)}. */
+    public Mono<ProfileTemplateInfo> updateProfileTemplateAsync(
+            String spaceId, String templateId, UpdateProfileTemplateRequest request) {
+        return Mono.defer(() -> {
+            validateUpdateProfileTemplateRequest(request);
+            String url = "/spaces/" + UrlUtils.encodePathSegment(spaceId, "spaceId")
+                    + "/profile-templates/" + UrlUtils.encodePathSegment(templateId, "templateId");
+            return getControlPlaneClient().put(url, null, request)
+                    .map(result -> parseResult(result, ProfileTemplateInfo.class));
+        });
+    }
+
+    /** Async variant of {@link #deleteProfileTemplate(String, String)}. */
+    public Mono<Void> deleteProfileTemplateAsync(String spaceId, String templateId) {
+        return Mono.defer(() -> {
+            String url = "/spaces/" + UrlUtils.encodePathSegment(spaceId, "spaceId")
+                    + "/profile-templates/" + UrlUtils.encodePathSegment(templateId, "templateId");
+            return getControlPlaneClient().delete(url)
                     .doOnNext(this::ensureSuccess)
                     .then();
         });

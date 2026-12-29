@@ -24,6 +24,7 @@ public class MessageInfo {
     @JsonProperty("parts") private List<Object> parts;
     @JsonProperty("idempotency_key") private String idempotencyKey;
     @JsonProperty("meta") private Map<String, Object> meta;
+    @JsonProperty("skip_extract") private Boolean skipExtract;
     @JsonProperty("message_time") private Long messageTime;
     @JsonProperty("created_at") private String createdAt;
 
@@ -36,6 +37,8 @@ public class MessageInfo {
     public List<Object> getParts() { return parts; }
     public String getIdempotencyKey() { return idempotencyKey; }
     public Map<String, Object> getMeta() { return meta; }
+    /** Whether this message is excluded from memory extraction. */
+    public Boolean getSkipExtract() { return skipExtract; }
     public Long getMessageTime() { return messageTime; }
     public String getCreatedAt() { return createdAt; }
 }

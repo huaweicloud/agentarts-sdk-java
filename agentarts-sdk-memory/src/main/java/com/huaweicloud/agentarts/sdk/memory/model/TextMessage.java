@@ -14,11 +14,15 @@ import java.util.Map;
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public class TextMessage {
+    /** Optional message-level ID; auto-generated server-side when null. */
+    @JsonProperty("id") private String id;
     @JsonProperty("role") private String role = "user";
     @JsonProperty("content") private String content = "";
     @JsonProperty("actor_id") private String actorId;
     @JsonProperty("assistant_id") private String assistantId;
     @JsonProperty("meta") private String meta;
+    /** When true the message is stored but skipped by memory extraction. */
+    @JsonProperty("skip_extract") private Boolean skipExtract;
 
     public TextMessage() {}
     public TextMessage(String role, String content) {
@@ -26,6 +30,8 @@ public class TextMessage {
         this.content = content;
     }
 
+    public String getId() { return id; }
+    public void setId(String id) { this.id = id; }
     public String getRole() { return role; }
     public void setRole(String role) { this.role = role; }
     public String getContent() { return content; }
@@ -36,6 +42,8 @@ public class TextMessage {
     public void setAssistantId(String a) { this.assistantId = a; }
     public String getMeta() { return meta; }
     public void setMeta(String meta) { this.meta = meta; }
+    public Boolean getSkipExtract() { return skipExtract; }
+    public void setSkipExtract(Boolean skipExtract) { this.skipExtract = skipExtract; }
 
     /**
      * Convert to OpenAPI "parts" format:
@@ -51,9 +59,11 @@ public class TextMessage {
         part.put("text", content);
 
         Map<String, Object> result = new HashMap<>();
+        if (id != null) result.put("id", id);
         result.put("role", role);
         result.put("parts", List.of(part));
         if (meta != null) result.put("meta", meta);
+        if (skipExtract != null) result.put("skip_extract", skipExtract);
         return result;
     }
 }

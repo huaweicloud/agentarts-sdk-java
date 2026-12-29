@@ -3,6 +3,8 @@ package com.huaweicloud.agentarts.sdk.memory.model;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
+import java.util.Map;
+
 /** Memory information. */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public class MemoryInfo {
@@ -18,6 +20,8 @@ public class MemoryInfo {
     @JsonProperty("isolation_level") private String isolationLevel = "actor";
     @JsonProperty("created_at") private String createdAt;
     @JsonProperty("updated_at") private String updatedAt;
+    @JsonProperty("meta") private Object meta;
+    @JsonProperty("scope") private Map<String, String> scope;
 
     public String getId() { return id; }
     public String getSpaceId() { return spaceId; }
@@ -31,4 +35,8 @@ public class MemoryInfo {
     public String getIsolationLevel() { return isolationLevel; }
     public String getCreatedAt() { return createdAt; }
     public String getUpdatedAt() { return updatedAt; }
+    /** User-defined metadata; up to 4096 chars when serialized. */
+    public Object getMeta() { return meta; }
+    /** Isolation dimension values; key set equals the writing strategy's scope keys. */
+    public Map<String, String> getScope() { return scope; }
 }

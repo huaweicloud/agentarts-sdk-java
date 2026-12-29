@@ -9,11 +9,15 @@ import java.util.Map;
 /** Advanced message request composed of one to five pre-serialized message parts. */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public class MessageRequest {
+    /** Optional message-level ID; auto-generated server-side when null. */
+    @JsonProperty("id") private String id;
     @JsonProperty("role") private String role;
     @JsonProperty("parts") private List<Map<String, Object>> parts;
     @JsonProperty("actor_id") private String actorId;
     @JsonProperty("assistant_id") private String assistantId;
     @JsonProperty("meta") private Map<String, Object> meta;
+    /** When true the message is stored but skipped by memory extraction. */
+    @JsonProperty("skip_extract") private Boolean skipExtract;
 
     public MessageRequest() {}
 
@@ -22,6 +26,9 @@ public class MessageRequest {
         setParts(parts);
     }
 
+    public String getId() { return id; }
+    public void setId(String id) { this.id = id; }
+    public MessageRequest withId(String id) { this.id = id; return this; }
     public String getRole() { return role; }
     public void setRole(String role) { this.role = role; }
     public MessageRequest withRole(String role) { this.role = role; return this; }
@@ -43,16 +50,21 @@ public class MessageRequest {
     public Map<String, Object> getMeta() { return meta; }
     public void setMeta(Map<String, Object> meta) { this.meta = meta; }
     public MessageRequest withMeta(Map<String, Object> meta) { this.meta = meta; return this; }
+    public Boolean getSkipExtract() { return skipExtract; }
+    public void setSkipExtract(Boolean skipExtract) { this.skipExtract = skipExtract; }
+    public MessageRequest withSkipExtract(Boolean skipExtract) { this.skipExtract = skipExtract; return this; }
 
     /** Convert to the Memory service wire representation. */
     public Map<String, Object> toDict() {
         validateParts(parts);
         Map<String, Object> result = new LinkedHashMap<>();
+        if (id != null) result.put("id", id);
         result.put("role", role);
         result.put("parts", parts);
         if (actorId != null) result.put("actor_id", actorId);
         if (assistantId != null) result.put("assistant_id", assistantId);
         if (meta != null) result.put("meta", meta);
+        if (skipExtract != null) result.put("skip_extract", skipExtract);
         return result;
     }
 

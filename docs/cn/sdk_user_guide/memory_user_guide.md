@@ -459,6 +459,119 @@ MemoryInfo memory = memoryClient.getMemory(spaceId, "memory-id");
 memoryClient.deleteMemory(spaceId, "memory-id");
 ```
 
+### 数据面：会话管理（新增）
+
+```java
+// 创建会话（可启用会话级鉴权与 scope 隔离维度）
+SessionInfo session = memoryClient.createMemorySession(
+    spaceId, null, "actor-1", "assistant-1",
+    Map.of("title", "support-chat"),            // meta
+    true,                                        // enableSessionAuth：响应携带 api_key
+    Map.of("actor_id", "actor-1"));              // scope：仅预置维度，自定义维度需先在 Space 登记
+
+// 列出会话（actor_id 过滤 + session_id 多值）
+SessionListResponse sessions = memoryClient.listMemorySessions(spaceId, 20, 0,
+    new SessionListFilter().withActorId("actor-1").withSessionIds(List.of("s-1", "s-2")));
+
+// 查询 / 删除会话
+SessionInfo detail = memoryClient.getMemorySession(spaceId, "session-id");
+memoryClient.deleteMemorySession(spaceId, "session-id");
+```
+
+### 数据面：消息扩展（新增）
+
+```java
+// custom_extract_prompt 必须搭配 is_force_extract=true
+memoryClient.addMessages(spaceId, sessionId, messages, null, null, true,
+    "只抽取长期偏好，忽略寒暄");
+
+// 消息级 id 与 skip_extract（TextMessage / ToolCallMessage / ToolResultMessage 均支持）
+TextMessage msg = new TextMessage("user", "hello");
+msg.setId("fixed-msg-id");      // 幂等：冲突报错
+msg.setSkipExtract(true);       // 入库但跳过记忆抽取
+
+// 游标分页 + 排序（order: asc|desc，sort_by: seq|message_time）
+MessageListResponse page = memoryClient.listMessages(spaceId, sessionId, 2, 0,
+    new MessageListFilter().withOrder("asc").withSortBy("seq"));
+while (Boolean.TRUE.equals(page.getHasMore())) {
+    page = memoryClient.listMessages(spaceId, sessionId, 2, 0,
+        new MessageListFilter().withCursor(page.getNextCursor()));
+}
+```
+
+### 数据面：记忆写入（新增）
+
+```java
+// 直接创建长期记忆（scope 键集合必须与写入策略的 scope_keys 一致）
+MemoryInfo created = memoryClient.createMemory(spaceId, new CreateMemoryRequest()
+    .withContent("用户偏好 Java")
+    .withStrategyType("semantic")
+    .withStrategyId(strategyId)     // 可从 Space 内置策略或 listMemories 获取
+    .withActorId("actor-1")
+    .withMeta(Map.of("fact", "preference")));
+
+// 更新记忆（content / meta 至少一个）
+MemoryInfo updated = memoryClient.updateMemory(spaceId, created.getId(),
+    new UpdateMemoryRequest().withContent("用户偏好 Kotlin"));
+
+// searchMemories 新过滤字段：only_actived / rerank / scope
+MemorySearchFilter filter = new MemorySearchFilter();
+filter.setQuery("偏好");
+filter.setOnlyActived(true);
+filter.setRerank(true);
+MemorySearchResponse resp = memoryClient.searchMemories(spaceId, filter);
+for (MemorySearchResult r : resp.getResults()) {
+    r.getRecord().getContent();  r.getScore();
+}
+```
+
+> `MemorySearchResponse.getResults()` 返回类型由 `List<Map<String,Object>>` 变更为类型安全的 `List<MemorySearchResult>`（`getRecord()`/`getScore()`）；`getRecords()` 可直接取记录列表。
+
+### 数据面：画像记忆 Profile Mem（新增）
+
+```java
+// 画像值写入（scope 为 "维度:值" 分号串联的定位串，键集合须等于模板 scope_keys）
+ProfileMemInfo profile = memoryClient.createProfileMem(spaceId, new CreateProfileMemRequest()
+    .withTemplateId(templateId)
+    .withScope("actor_id:actor-1;session_id:session-1")
+    .withSchema(List.of(new ProfileMemValue("preferred_language", "java"))));
+
+// 查询 / 列出 / 更新 / 删除
+ProfileMemInfo detail = memoryClient.getProfileMem(spaceId, profile.getProfileId());
+ProfileMemListResponse list = memoryClient.listProfileMems(spaceId, 20, 0,
+    new ProfileMemListFilter().withTemplateId(templateId).withScope("actor_id:actor-1"));
+ProfileMemInfo updated = memoryClient.updateProfileMem(spaceId, profile.getProfileId(),
+    new UpdateProfileMemRequest().withSchema(List.of(new ProfileMemValue("preferred_language", "go"))));
+memoryClient.deleteProfileMem(spaceId, profile.getProfileId());
+```
+
+### 管理面：画像模板 Profile Template（新增，AK/SK）
+
+```java
+// 画像模板走控制面（AK/SK 签名），位于 /spaces/{space_id}/profile-templates
+ProfileTemplateInfo template = memoryClient.createProfileTemplate(spaceId,
+    new CreateProfileTemplateRequest()
+        .withName("user-profile")
+        .withScopeKeys(List.of("actor_id", "session_id"))
+        .withPrompt("只记录长期稳定的画像事实")
+        .withSchema(List.of(
+            new ProfileTemplateSchema("preferred_language", "enum")
+                .withUpdatable(true).withOptions(List.of("java", "python", "go")),
+            new ProfileTemplateSchema("response_style", "text")))
+        .withEnabled(true));
+
+ProfileTemplateInfo detail = memoryClient.getProfileTemplate(spaceId, template.getTemplateId());
+ProfileTemplateListResponse list = memoryClient.listProfileTemplates(spaceId, 20, 0,
+    new ProfileTemplateListFilter().withScopeKeys(List.of("actor_id")));
+ProfileTemplateInfo updated = memoryClient.updateProfileTemplate(spaceId, template.getTemplateId(),
+    new UpdateProfileTemplateRequest().withDescription("更新描述"));
+
+// 删除前必须先停用
+memoryClient.updateProfileTemplate(spaceId, template.getTemplateId(),
+    new UpdateProfileTemplateRequest().withEnabled(false));
+memoryClient.deleteProfileTemplate(spaceId, template.getTemplateId());
+```
+
 ## MemorySession 会话包装器
 
 ```java

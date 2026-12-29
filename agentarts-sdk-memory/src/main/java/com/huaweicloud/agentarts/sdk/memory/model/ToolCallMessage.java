@@ -20,6 +20,10 @@ public class ToolCallMessage {
     @JsonProperty("name") private String name = "";
     @JsonProperty("arguments") private String arguments = "";
     @JsonProperty("meta") private String meta;
+    /** Optional message-level ID (distinct from the tool call id); auto-generated when null. */
+    @JsonProperty("message_id") private String messageId;
+    /** When true the message is stored but skipped by memory extraction. */
+    @JsonProperty("skip_extract") private Boolean skipExtract;
 
     public ToolCallMessage() {}
     public ToolCallMessage(String id, String name, Object arguments) {
@@ -44,6 +48,10 @@ public class ToolCallMessage {
     public void setArguments(String arguments) { this.arguments = arguments; }
     public String getMeta() { return meta; }
     public void setMeta(String meta) { this.meta = meta; }
+    public String getMessageId() { return messageId; }
+    public void setMessageId(String messageId) { this.messageId = messageId; }
+    public Boolean getSkipExtract() { return skipExtract; }
+    public void setSkipExtract(Boolean skipExtract) { this.skipExtract = skipExtract; }
 
     /**
      * Convert to OpenAPI "parts" format:
@@ -60,9 +68,11 @@ public class ToolCallMessage {
         part.put("tool_call", toolCall);
 
         Map<String, Object> result = new HashMap<>();
+        if (messageId != null) result.put("id", messageId);
         result.put("role", "tool");
         result.put("parts", List.of(part));
         if (meta != null) result.put("meta", meta);
+        if (skipExtract != null) result.put("skip_extract", skipExtract);
         return result;
     }
 }

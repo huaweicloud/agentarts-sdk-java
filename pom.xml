@@ -61,7 +61,7 @@
 
     <properties>
         <!-- Project version managed by flatten-maven-plugin -->
-        <revision>0.1.2-test1</revision>
+        <revision>0.1.2-test2</revision>
 
         <!-- Java -->
         <java.version>17</java.version>

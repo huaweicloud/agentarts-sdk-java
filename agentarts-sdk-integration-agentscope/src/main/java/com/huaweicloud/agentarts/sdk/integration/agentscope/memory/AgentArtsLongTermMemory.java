@@ -1,8 +1,10 @@
 package com.huaweicloud.agentarts.sdk.integration.agentscope.memory;
 
 import com.huaweicloud.agentarts.sdk.memory.MemoryClient;
+import com.huaweicloud.agentarts.sdk.memory.model.MemoryInfo;
 import com.huaweicloud.agentarts.sdk.memory.model.MemorySearchFilter;
 import com.huaweicloud.agentarts.sdk.memory.model.MemorySearchResponse;
+import com.huaweicloud.agentarts.sdk.memory.model.MemorySearchResult;
 import com.huaweicloud.agentarts.sdk.memory.model.SessionInfo;
 import com.huaweicloud.agentarts.sdk.memory.model.TextMessage;
 import io.agentscope.core.memory.LongTermMemory;
@@ -167,23 +169,17 @@ public class AgentArtsLongTermMemory implements LongTermMemory {
         StringBuilder sb = new StringBuilder();
         sb.append("[已从云上召回的长期记忆 · actor=").append(actorId).append("]\n");
         int i = 1;
-        for (Map<String, Object> r : resp.getResults()) {
-            // 真实 schema: {"record": {"content":..., "memory_type":...}, "score":...}
-            // 兼容 flat schema: {"content":..., "memory_type":..., "score":...}
-            Object recordObj = r.get("record");
-            Map<String, Object> rec = (recordObj instanceof Map)
-                    ? (Map<String, Object>) recordObj : r;
-            Object content = rec.get("content");
-            Object type = rec.get("memory_type");
-            Object score = r.get("score");
-            if (content == null) {
+        for (MemorySearchResult r : resp.getResults()) {
+            // wire schema: {"record": {content, memory_type, ...}, "score": 0.0-1.0}
+            MemoryInfo record = r.getRecord();
+            if (record == null || record.getContent() == null) {
                 continue;
             }
             sb.append(i++).append(". (")
-                    .append(type != null ? type : "memory")
-                    .append(") ").append(content);
-            if (score != null) {
-                sb.append("  [score=").append(score).append("]");
+                    .append(record.getMemoryType() != null ? record.getMemoryType() : "memory")
+                    .append(") ").append(record.getContent());
+            if (r.getScore() != null) {
+                sb.append("  [score=").append(r.getScore()).append("]");
             }
             sb.append("\n");
         }

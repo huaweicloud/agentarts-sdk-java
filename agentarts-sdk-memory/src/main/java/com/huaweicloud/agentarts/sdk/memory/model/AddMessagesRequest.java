@@ -14,6 +14,7 @@ public class AddMessagesRequest {
     @JsonProperty("timestamp") private Long timestamp;
     @JsonProperty("idempotency_key") private String idempotencyKey;
     @JsonProperty("is_force_extract") private boolean isForceExtract;
+    @JsonProperty("custom_extract_prompt") private String customExtractPrompt;
 
     public AddMessagesRequest() {}
 
@@ -33,6 +34,18 @@ public class AddMessagesRequest {
     public void setIsForceExtract(boolean isForceExtract) { this.isForceExtract = isForceExtract; }
     public AddMessagesRequest withIsForceExtract(boolean isForceExtract) { this.isForceExtract = isForceExtract; return this; }
 
+    /**
+     * Optional custom extraction instruction appended to the extraction strategy.
+     * Server-side rule: only allowed together with
+     * {@code is_force_extract=true} — omit it otherwise.
+     */
+    public String getCustomExtractPrompt() { return customExtractPrompt; }
+    public void setCustomExtractPrompt(String customExtractPrompt) { this.customExtractPrompt = customExtractPrompt; }
+    public AddMessagesRequest withCustomExtractPrompt(String customExtractPrompt) {
+        this.customExtractPrompt = customExtractPrompt;
+        return this;
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) return true;
@@ -40,12 +53,13 @@ public class AddMessagesRequest {
         return isForceExtract == that.isForceExtract
                 && Objects.equals(messages, that.messages)
                 && Objects.equals(timestamp, that.timestamp)
-                && Objects.equals(idempotencyKey, that.idempotencyKey);
+                && Objects.equals(idempotencyKey, that.idempotencyKey)
+                && Objects.equals(customExtractPrompt, that.customExtractPrompt);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(messages, timestamp, idempotencyKey, isForceExtract);
+        return Objects.hash(messages, timestamp, idempotencyKey, isForceExtract, customExtractPrompt);
     }
 
     @Override

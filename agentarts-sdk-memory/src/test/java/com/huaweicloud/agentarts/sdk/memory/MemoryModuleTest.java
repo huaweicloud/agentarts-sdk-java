@@ -105,12 +105,19 @@ class MemoryModuleTest {
             // MemoryClient data plane methods
             Class<?> cls = MemoryClient.class;
             assertNotNull(cls.getMethod("createMemorySession", String.class, String.class, String.class, String.class));
+            assertNotNull(cls.getMethod("createMemorySession", String.class, String.class, String.class, String.class, Map.class, Boolean.class, Map.class));
             assertNotNull(cls.getMethod("createMemorySession", String.class));
+            assertNotNull(cls.getMethod("listMemorySessions", String.class, int.class, int.class, SessionListFilter.class));
+            assertNotNull(cls.getMethod("listMemorySessions", String.class));
+            assertNotNull(cls.getMethod("getMemorySession", String.class, String.class));
+            assertNotNull(cls.getMethod("deleteMemorySession", String.class, String.class));
             assertNotNull(cls.getMethod("addMessages", String.class, String.class, List.class));
             assertNotNull(cls.getMethod("addMessages", String.class, String.class, List.class, Long.class, String.class, boolean.class));
+            assertNotNull(cls.getMethod("addMessages", String.class, String.class, List.class, Long.class, String.class, boolean.class, String.class));
             assertNotNull(cls.getMethod("getLastKMessages", String.class, int.class, String.class));
             assertNotNull(cls.getMethod("getMessage", String.class, String.class, String.class));
             assertNotNull(cls.getMethod("listMessages", String.class, String.class, int.class, int.class));
+            assertNotNull(cls.getMethod("listMessages", String.class, String.class, int.class, int.class, MessageListFilter.class));
             assertNotNull(cls.getMethod("listMessages", String.class));
             assertNotNull(cls.getMethod("searchMemories", String.class, MemorySearchFilter.class));
             assertNotNull(cls.getMethod("searchMemories", String.class));
@@ -118,6 +125,42 @@ class MemoryModuleTest {
             assertNotNull(cls.getMethod("listMemories", String.class));
             assertNotNull(cls.getMethod("getMemory", String.class, String.class));
             assertNotNull(cls.getMethod("deleteMemory", String.class, String.class));
+            assertNotNull(cls.getMethod("createMemory", String.class, CreateMemoryRequest.class));
+            assertNotNull(cls.getMethod("updateMemory", String.class, String.class, UpdateMemoryRequest.class));
+            assertNotNull(cls.getMethod("createProfileMem", String.class, CreateProfileMemRequest.class));
+            assertNotNull(cls.getMethod("listProfileMems", String.class, int.class, int.class, ProfileMemListFilter.class));
+            assertNotNull(cls.getMethod("listProfileMems", String.class));
+            assertNotNull(cls.getMethod("getProfileMem", String.class, String.class));
+            assertNotNull(cls.getMethod("updateProfileMem", String.class, String.class, UpdateProfileMemRequest.class));
+            assertNotNull(cls.getMethod("deleteProfileMem", String.class, String.class));
+            assertNotNull(cls.getMethod("createProfileTemplate", String.class, CreateProfileTemplateRequest.class));
+            assertNotNull(cls.getMethod("listProfileTemplates", String.class, int.class, int.class, ProfileTemplateListFilter.class));
+            assertNotNull(cls.getMethod("listProfileTemplates", String.class));
+            assertNotNull(cls.getMethod("getProfileTemplate", String.class, String.class));
+            assertNotNull(cls.getMethod("updateProfileTemplate", String.class, String.class, UpdateProfileTemplateRequest.class));
+            assertNotNull(cls.getMethod("deleteProfileTemplate", String.class, String.class));
+        }
+
+        @Test
+        void dataPlaneAsyncMethodsExist() throws Exception {
+            Class<?> cls = MemoryClient.class;
+            assertNotNull(cls.getMethod("listMemorySessionsAsync", String.class, int.class, int.class, SessionListFilter.class));
+            assertNotNull(cls.getMethod("getMemorySessionAsync", String.class, String.class));
+            assertNotNull(cls.getMethod("deleteMemorySessionAsync", String.class, String.class));
+            assertNotNull(cls.getMethod("addMessagesAsync", String.class, String.class, List.class, Long.class, String.class, boolean.class, String.class));
+            assertNotNull(cls.getMethod("listMessagesAsync", String.class, String.class, int.class, int.class, MessageListFilter.class));
+            assertNotNull(cls.getMethod("createMemoryAsync", String.class, CreateMemoryRequest.class));
+            assertNotNull(cls.getMethod("updateMemoryAsync", String.class, String.class, UpdateMemoryRequest.class));
+            assertNotNull(cls.getMethod("createProfileMemAsync", String.class, CreateProfileMemRequest.class));
+            assertNotNull(cls.getMethod("listProfileMemsAsync", String.class, int.class, int.class, ProfileMemListFilter.class));
+            assertNotNull(cls.getMethod("getProfileMemAsync", String.class, String.class));
+            assertNotNull(cls.getMethod("updateProfileMemAsync", String.class, String.class, UpdateProfileMemRequest.class));
+            assertNotNull(cls.getMethod("deleteProfileMemAsync", String.class, String.class));
+            assertNotNull(cls.getMethod("createProfileTemplateAsync", String.class, CreateProfileTemplateRequest.class));
+            assertNotNull(cls.getMethod("listProfileTemplatesAsync", String.class, int.class, int.class, ProfileTemplateListFilter.class));
+            assertNotNull(cls.getMethod("getProfileTemplateAsync", String.class, String.class));
+            assertNotNull(cls.getMethod("updateProfileTemplateAsync", String.class, String.class, UpdateProfileTemplateRequest.class));
+            assertNotNull(cls.getMethod("deleteProfileTemplateAsync", String.class, String.class));
         }
 
         @Test

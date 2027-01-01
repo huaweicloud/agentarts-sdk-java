@@ -77,18 +77,52 @@ class ProtocolRoutesTest {
                     }
                 },
                 false);
+        mountOpenAiChatHttp(
+                app,
+                rc -> user,
+                (body, ctx) -> {
+                    var result =
+                            MAPPER.createObjectNode()
+                                    .put("object", "chat.completion")
+                                    .put("id", ctx.requestId())
+                                    .put("created", 1)
+                                    .put("model", body.path("model").asText());
+                    result.putArray("choices")
+                            .addObject()
+                            .put("index", 0)
+                            .put("finish_reason", "stop")
+                            .putObject("message")
+                            .put("role", "assistant")
+                            .put("content", "openai");
+                    return OpenAiExecution.json(result);
+                },
+                false);
         try {
             app.run(0, "127.0.0.1");
             base = "http://127.0.0.1:" + app.getPort();
-            String input =
-                    "{\"threadId\":\"t\",\"runId\":\"r\",\"tools\":[],\"messages\":[],\"context\":[]}";
-            assertTrue(request("/ag-ui", input).body().contains("RUN_FINISHED"));
-            assertTrue(request("/ag-ui", input).body().contains("MESSAGES_SNAPSHOT"));
-            assertEquals(1, calls.get());
             assertTrue(
                     request("/v1/chat/completions", "{\"query\":\"q\"}")
                             .body()
                             .contains("event: chat.final"));
+            var openaiInput =
+                    """
+                    {"model":"agentarts","messages":[{"role":"user","content":"hi"}]}
+                    """;
+            var openai = request("/openai/v1/chat/completions", openaiInput);
+            assertEquals(200, openai.statusCode(), openai.body());
+            assertEquals("chat.completion", MAPPER.readTree(openai.body()).path("object").asText());
+            assertEquals(400, request("/v1/chat/completions", openaiInput).statusCode());
+            assertEquals(
+                    400, request("/openai/v1/chat/completions", "{\"query\":\"q\"}").statusCode());
+            var agui =
+                    request(
+                            "/ag-ui/agent",
+                            """
+{"threadId":"one","runId":"r","state":{},"context":[],"forwardedProps":{},"messages":[{"id":"one","role":"user","content":"hi"}]}
+""");
+            assertEquals(200, agui.statusCode(), agui.body());
+            assertTrue(agui.body().contains("RUN_FINISHED"));
+            assertEquals(1, calls.get());
             assertTrue(request("/v1/chat/interrupt", "").body().contains("\"ok\":true"));
             assertTrue(request("/v1/chat/history", null).body().contains("\"status\":\"done\""));
             assertEquals(404, request("/v1/chat/playground", "{}").statusCode());
@@ -310,47 +344,6 @@ class ProtocolRoutesTest {
             for (int i = 0; i < 200 && !disconnected.cancelled().get(); i++) Thread.sleep(10);
             assertTrue(disconnected.cancelled().get());
             assertEquals(200, request(CHAT, "{\"query\":\"ok\"}").statusCode());
-        } finally {
-            app.stop();
-        }
-    }
-
-    @Test
-    void aguiReplaysPatchedStateAndRejectsChangedInput() throws Exception {
-        var app = new AgentArtsRuntimeApp(1);
-        var calls = new AtomicInteger();
-        new AguiAgent(
-                        "test",
-                        new AguiAgent.MemoryStorage(),
-                        (body, run) -> {
-                            calls.incrementAndGet();
-                            var delta = MAPPER.createObjectNode().put("type", "STATE_DELTA");
-                            delta.putArray("delta")
-                                    .addObject()
-                                    .put("op", "replace")
-                                    .put("path", "/step")
-                                    .put("value", 2);
-                            run.emit(delta);
-                            return run.state();
-                        })
-                .mount(app, rc -> new Principal("tenant", "alice"), Context::sessionId);
-        try {
-            app.run(0, "127.0.0.1");
-            base = "http://127.0.0.1:" + app.getPort();
-            var body = MAPPER.createObjectNode().put("threadId", "order").put("runId", "first");
-            body.putArray("messages");
-            body.putArray("tools");
-            body.putArray("context");
-            body.putObject("state").put("step", 1);
-            var first = request("/ag-ui", body.toString());
-            assertTrue(first.body().contains("STATE_DELTA"));
-            assertTrue(first.body().contains("\"result\":{\"step\":2}"));
-            var replay = request("/ag-ui", body.toString());
-            assertTrue(replay.body().contains("STATE_SNAPSHOT"));
-            assertTrue(replay.body().contains("\"snapshot\":{\"step\":2}"));
-            body.withObject("/state").put("step", 3);
-            assertEquals(409, request("/ag-ui", body.toString()).statusCode());
-            assertEquals(1, calls.get());
         } finally {
             app.stop();
         }

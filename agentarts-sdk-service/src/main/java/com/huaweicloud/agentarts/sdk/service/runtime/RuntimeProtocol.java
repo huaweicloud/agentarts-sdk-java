@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.huaweicloud.agentarts.sdk.core.APIException;
 import com.huaweicloud.agentarts.sdk.core.util.JsonUtils;
+import com.huaweicloud.agentarts.sdk.core.util.OpenAiWire;
 import com.huaweicloud.agentarts.sdk.core.util.ProtocolWire;
 import com.huaweicloud.agentarts.sdk.service.http.RequestResult;
 
@@ -18,7 +19,15 @@ public final class RuntimeProtocol {
     private RuntimeProtocol() {}
 
     public record Options(
-            String bearerToken, String userId, String endpoint, Double timeoutSeconds) {
+            String bearerToken,
+            String userId,
+            String endpoint,
+            Double timeoutSeconds,
+            String channelId) {
+        public Options(String bearerToken, String userId, String endpoint, Double timeoutSeconds) {
+            this(bearerToken, userId, endpoint, timeoutSeconds, null);
+        }
+
         public static final Options DEFAULT = new Options(null, null, null, null);
 
         @Override
@@ -54,6 +63,20 @@ public final class RuntimeProtocol {
                 ProtocolWire.redact(message, secrets));
     }
 
+    static JsonNode json(RequestResult r, String expected) {
+        try (r) {
+            check(r, List.of());
+            JsonNode data = r.getDataAsJson();
+            if (r.isStreaming()
+                    || data == null
+                    || !expected.equals(data.path("object").textValue()))
+                throw new IllegalStateException("Unexpected response object");
+            if (expected.equals("chat.completion"))
+                return new OpenAiWire.Completion(false, false).fromWire(data);
+            return data;
+        }
+    }
+
     static JsonNode interrupt(RequestResult r) {
         try (r) {
             check(r, List.of());
@@ -67,58 +90,151 @@ public final class RuntimeProtocol {
         }
     }
 
-    static Flux<JsonNode> events(RequestResult response, JsonNode run, List<String> secrets) {
+    static Flux<JsonNode> legacyEvents(RequestResult response, List<String> secrets) {
         return Flux.using(
                 () -> response,
                 r -> {
                     check(r, secrets);
-                    boolean sse =
-                            r.getHeaders().entrySet().stream()
-                                    .anyMatch(
-                                            e ->
-                                                    e.getKey().equalsIgnoreCase("Content-Type")
-                                                            && e.getValue()
-                                                                    .split(";", 2)[0]
-                                                                    .trim()
-                                                                    .equalsIgnoreCase(
-                                                                            "text/event-stream"));
-                    if (!r.isStreaming() || !sse)
-                        throw new IllegalStateException("Expected text/event-stream");
-                    SseDecoder decoder = new SseDecoder();
-                    Flux<JsonNode> events =
-                            r.iterBytes()
-                                    .concatMapIterable(decoder::feed)
-                                    .concatWith(
-                                            Flux.defer(() -> Flux.fromIterable(decoder.finish())))
-                                    .map(frame -> decode(frame, run, secrets));
-                    if (run == null) return events;
-                    AtomicBoolean ended = new AtomicBoolean();
-                    return events.takeUntil(
-                                    event -> {
-                                        String kind = event.path("type").asText();
-                                        if (kind.equals("RUN_FINISHED")
-                                                || kind.equals("RUN_ERROR")) {
-                                            ended.set(true);
-                                            r.close();
-                                        }
-                                        return ended.get();
-                                    })
-                            .concatWith(
-                                    Mono.defer(
-                                            () ->
-                                                    ended.get()
-                                                            ? Mono.empty()
-                                                            : Mono.error(
-                                                                    new IllegalStateException(
-                                                                            "AG-UI stream ended"
-                                                                                + " before a"
-                                                                                + " terminal"
-                                                                                + " event"))));
+                    requireSse(r);
+                    var decoder = new SseDecoder();
+                    return r.iterBytes()
+                            .concatMapIterable(decoder::feed)
+                            .concatWith(Flux.defer(() -> Flux.fromIterable(decoder.finish())))
+                            .map(
+                                    frame -> {
+                                        JsonNode data = decode(frame, null);
+                                        var result =
+                                                JsonUtils.MAPPER
+                                                        .createObjectNode()
+                                                        .put("event", frame.event());
+                                        if (frame.id() != null) result.put("id", frame.id());
+                                        result.set(
+                                                "data",
+                                                frame.event().equals("chat.error")
+                                                        ? ProtocolWire.redact(data, secrets, true)
+                                                        : data);
+                                        return result;
+                                    });
                 },
                 RequestResult::close);
     }
 
-    private static JsonNode decode(SseDecoder.Frame frame, JsonNode run, List<String> secrets) {
+    static void stopped(RequestResult response) {
+        try (response) {
+            check(response, List.of());
+            if (response.getStatusCode() != 204)
+                throw new IllegalStateException("Expected HTTP 204");
+        }
+    }
+
+    static Flux<JsonNode> events(RequestResult response, JsonNode run, boolean includeUsage) {
+        return Flux.using(
+                () -> response,
+                r -> {
+                    check(r, List.of());
+                    requireSse(r);
+                    var decoder = new SseDecoder();
+                    var frames =
+                            r.iterBytes()
+                                    .concatMapIterable(decoder::feed)
+                                    .concatWith(
+                                            Flux.defer(() -> Flux.fromIterable(decoder.finish())));
+                    if (run == null) return completions(frames, includeUsage);
+                    var state = new AguiStream(run);
+                    return frames.map(state::accept)
+                            .takeUntil(item -> state.failed)
+                            .concatWith(
+                                    Mono.defer(
+                                            () ->
+                                                    state.finished || state.failed
+                                                            ? Mono.empty()
+                                                            : Mono.error(
+                                                                    new IllegalStateException(
+                                                                            "AG-UI stream ended"
+                                                                                    + " before a"
+                                                                                    + " terminal"
+                                                                                    + " event"))));
+                },
+                RequestResult::close);
+    }
+
+    private static Flux<JsonNode> completions(Flux<SseDecoder.Frame> frames, boolean includeUsage) {
+        var completion = new OpenAiWire.Completion(true, includeUsage);
+        var done = new AtomicBoolean();
+        return frames.<JsonNode>handle(
+                        (frame, sink) -> {
+                            if ("[DONE]".equals(frame.data())) {
+                                completion.end();
+                                done.set(true);
+                                sink.complete();
+                            } else {
+                                var data = decode(frame, null);
+                                if (data.has("error"))
+                                    throw new IllegalStateException("Chat completion failed");
+                                sink.next(completion.fromWire(data));
+                            }
+                        })
+                .concatWith(
+                        Mono.defer(
+                                () ->
+                                        done.get()
+                                                ? Mono.empty()
+                                                : Mono.error(
+                                                        new IllegalStateException(
+                                                                "Chat stream ended before"
+                                                                        + " [DONE]"))));
+    }
+
+    private static final class AguiStream {
+        final JsonNode run;
+        long sequence;
+        boolean finished, failed;
+
+        AguiStream(JsonNode run) {
+            this.run = run;
+            sequence = ProtocolWire.attachSequence(run);
+        }
+
+        JsonNode accept(SseDecoder.Frame frame) {
+            var data = decode(frame, run);
+            String kind = data.path("type").asText();
+            failed = "RUN_ERROR".equals(kind);
+            if (finished && !failed)
+                throw new IllegalStateException("Unexpected event after RUN_FINISHED");
+            String raw = frame.id();
+            if (raw == null && failed) raw = Long.toString(sequence + 1);
+            if (raw == null || !raw.matches("[0-9]{1,19}"))
+                throw new IllegalStateException("Missing AG-UI event sequence");
+            long id;
+            try {
+                id = Long.parseLong(raw);
+            } catch (NumberFormatException ex) {
+                throw new IllegalStateException("Invalid AG-UI event sequence");
+            }
+            if (id <= sequence
+                    || (sequence == -1
+                            && (!"0".equals(raw) || !(failed || "RUN_STARTED".equals(kind)))))
+                throw new IllegalStateException("Invalid AG-UI event sequence");
+            sequence = id;
+            finished = "RUN_FINISHED".equals(kind);
+            return JsonUtils.MAPPER.createObjectNode().put("id", id).set("data", data);
+        }
+    }
+
+    private static void requireSse(RequestResult r) {
+        boolean sse =
+                r.getHeaders().entrySet().stream()
+                        .anyMatch(
+                                e ->
+                                        e.getKey().equalsIgnoreCase("Content-Type")
+                                                && e.getValue()
+                                                        .split(";", 2)[0]
+                                                        .trim()
+                                                        .equalsIgnoreCase("text/event-stream"));
+        if (!r.isStreaming() || !sse) throw new IllegalStateException("Expected text/event-stream");
+    }
+
+    private static JsonNode decode(SseDecoder.Frame frame, JsonNode run) {
         JsonNode data;
         try {
             data =
@@ -130,16 +246,7 @@ public final class RuntimeProtocol {
         } catch (Exception ex) {
             throw new IllegalStateException("Invalid JSON in SSE data");
         }
-        if (run == null) {
-            ObjectNode event = JsonUtils.MAPPER.createObjectNode().put("event", frame.event());
-            if (frame.id() != null) event.put("id", frame.id());
-            event.set(
-                    "data",
-                    frame.event().equals("chat.error")
-                            ? ProtocolWire.redact(data, secrets, true)
-                            : data);
-            return event;
-        }
+        if (run == null) return data;
         ProtocolWire.event(data);
         String type = data.path("type").asText("");
         if (!data.path("type").isTextual()

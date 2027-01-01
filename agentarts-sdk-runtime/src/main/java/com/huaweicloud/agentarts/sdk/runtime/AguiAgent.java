@@ -7,24 +7,24 @@ import static com.huaweicloud.agentarts.sdk.runtime.RuntimeProtocols.*;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.github.fge.jsonpatch.JsonPatch;
+import com.huaweicloud.agentarts.sdk.core.Constants;
 import com.huaweicloud.agentarts.sdk.core.util.ProtocolWire;
+import com.huaweicloud.agentarts.sdk.runtime.AguiHttp.Problem;
 
 import io.vertx.ext.web.RoutingContext;
 
 import reactor.core.publisher.Flux;
-import reactor.core.publisher.FluxSink;
 import reactor.core.scheduler.Schedulers;
 
 import java.time.Instant;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.*;
 import java.util.function.Function;
 
 /**
  * Register one instance per logical agent. Thread keys include authenticated identity and session.
  */
-public final class AguiAgent {
+public final class AguiAgent implements AutoCloseable {
     public interface Execute {
         JsonNode run(ObjectNode input, Run context) throws Exception;
     }
@@ -67,45 +67,193 @@ public final class AguiAgent {
         }
     }
 
+    public interface TextExecute {
+        String run(ObjectNode input, Context context, java.util.function.Consumer<String> emitText)
+                throws Exception;
+    }
+
+    /** Configure before constructing an agent. Each agent takes its own copy. */
+    public static final class Options implements Cloneable {
+        String path = "/ag-ui/agent";
+        int maxRequests = 64, maxBodyBytes = 96 << 20, maxOutputBytes = 16 << 20;
+        int bodyTimeoutMs = 10000, executionTimeoutMs = 120000;
+        List<String> origins = List.of(),
+                headers =
+                        List.of(
+                                "authorization",
+                                "content-type",
+                                "x-api-key",
+                                "x-channel-id",
+                                "x-sdk-content-sha256",
+                                "x-security-token",
+                                "x-sdk-date",
+                                Constants.USER_ID_HEADER.toLowerCase(Locale.ROOT),
+                                Constants.SESSION_HEADER);
+
+        private Options copy() {
+            try {
+                Options value = (Options) super.clone();
+                return value;
+            } catch (CloneNotSupportedException impossible) {
+                throw new AssertionError(impossible);
+            }
+        }
+
+        private static int bounded(int n, int lower, int upper) {
+            require(n >= lower && n <= upper);
+            return n;
+        }
+
+        public Options path(String path) {
+            require(path.matches("(/[A-Za-z0-9._~-]+)+"));
+            for (String part : path.split("/")) require(!part.equals(".") && !part.equals(".."));
+            this.path = path;
+            return this;
+        }
+
+        public Options allowedOrigins(String... values) {
+            require(values.length <= 32);
+            origins = Arrays.stream(values).map(AguiHttp::origin).distinct().toList();
+            return this;
+        }
+
+        public Options extraAllowedHeaders(String... values) {
+            var names =
+                    new LinkedHashSet<>(
+                            List.of(
+                                    "authorization",
+                                    "content-type",
+                                    "x-api-key",
+                                    "x-channel-id",
+                                    "x-sdk-content-sha256",
+                                    "x-security-token",
+                                    "x-sdk-date",
+                                    Constants.USER_ID_HEADER.toLowerCase(Locale.ROOT),
+                                    Constants.SESSION_HEADER));
+            for (String name : values) {
+                require(name.matches("[A-Za-z0-9!#$%&'*+.^_|~\u0060-]+") && !name.equals("*"));
+                names.add(name.toLowerCase(Locale.ROOT));
+            }
+            headers = List.copyOf(names);
+            return this;
+        }
+
+        public Options maxRequests(int n) {
+            maxRequests = bounded(n, 1, Integer.MAX_VALUE);
+            return this;
+        }
+
+        public Options maxBodyBytes(int n) {
+            maxBodyBytes = bounded(n, 1, 96 << 20);
+            return this;
+        }
+
+        public Options maxOutputBytes(int n) {
+            maxOutputBytes = bounded(n, 1, 16 << 20);
+            return this;
+        }
+
+        public Options bodyTimeoutMs(int n) {
+            bodyTimeoutMs = bounded(n, 1, Integer.MAX_VALUE);
+            return this;
+        }
+
+        public Options executionTimeoutMs(int n) {
+            executionTimeoutMs = bounded(n, 1, Integer.MAX_VALUE);
+            return this;
+        }
+    }
+
+    // A running owner is valid only while its callback is outstanding in this JVM.
+    // Stale claims after a restart cannot be reattached or overwrite a later turn.
+    private static final Set<String> OWNERS = ConcurrentHashMap.newKeySet();
     private final Storage store;
     private final Execute execute;
-    private final Set<Key> active = ConcurrentHashMap.newKeySet();
     private final String namespace;
+    private final Options options;
+    private final Map<Key, Live> active = new ConcurrentHashMap<>();
+    private final List<io.vertx.ext.web.Route> routes = new ArrayList<>();
+    private boolean mounted, closed, textOnly;
 
     public AguiAgent(String namespace, Storage store, Execute execute) {
-        this.namespace = Objects.requireNonNull(namespace);
+        this(namespace, store, new Options(), execute);
+    }
+
+    public AguiAgent(String namespace, Storage store, Options options, Execute execute) {
+        require(!namespace.contains("\0"));
+        this.namespace = namespace;
         this.store = Objects.requireNonNull(store);
         this.execute = Objects.requireNonNull(execute);
+        this.options = options.copy();
+    }
+
+    /** A text-only callback on the same execution and stop routes. */
+    public static AguiAgent textAdapter(Options options, TextExecute callback) {
+        Objects.requireNonNull(callback);
+        var config = options.copy();
+        var adapter =
+                new AguiAgent(
+                        "text:" + config.path,
+                        new MemoryStorage(),
+                        config,
+                        (input, run) -> {
+                            var text = new StringBuilder();
+                            String result =
+                                    callback.run(
+                                            input,
+                                            run.context,
+                                            delta -> {
+                                                if (!delta.isEmpty()) {
+                                                    run.emitText(delta);
+                                                    text.append(delta);
+                                                }
+                                            });
+                            if (result == null) result = text.toString();
+                            else if (text.isEmpty() && !result.isEmpty()) run.emitText(result);
+                            return MAPPER.getNodeFactory().textNode(result);
+                        });
+        adapter.textOnly = true;
+        return adapter;
     }
 
     public void mount(AgentArtsRuntimeApp app, Function<RoutingContext, Principal> auth) {
-        mount(app, auth, ctx -> null);
+        mount(app, auth, null);
     }
 
-    public void mount(
+    public synchronized void mount(
             AgentArtsRuntimeApp app,
             Function<RoutingContext, Principal> auth,
             Function<Context, String> resolveSessionScope) {
-        Objects.requireNonNull(auth);
-        Objects.requireNonNull(resolveSessionScope);
-        app.registerProtocol(
-                router ->
-                        router.post("/ag-ui")
-                                .handler(
-                                        rc ->
-                                                route(
-                                                        app,
-                                                        rc,
-                                                        auth,
-                                                        false,
-                                                        true,
-                                                        (req, ctx, input) ->
-                                                                begin(
-                                                                        app,
-                                                                        ctx,
-                                                                        input,
-                                                                        resolveSessionScope.apply(
-                                                                                ctx)))));
+        if (mounted || closed) throw new IllegalStateException("Agent cannot be mounted twice");
+        var http =
+                new AguiHttp(
+                        app,
+                        options,
+                        Objects.requireNonNull(auth),
+                        resolveSessionScope,
+                        this::handle);
+        app.registerStreamingProtocol(
+                router -> {
+                    synchronized (this) {
+                        if (!closed) routes.addAll(http.register(router));
+                    }
+                });
+        app.registerManagedResource(this);
+        mounted = true;
+    }
+
+    /** Unmount this agent and wait for cooperative callbacks to release their execution slots. */
+    @Override
+    public void close() {
+        List<Live> pending;
+        synchronized (this) {
+            closed = true;
+            routes.forEach(io.vertx.ext.web.Route::remove);
+            routes.clear();
+            pending = List.copyOf(active.values());
+        }
+        pending.forEach(Live::cancel);
+        pending.forEach(run -> run.done.join());
     }
 
     private static Frame encode(JsonNode event) {
@@ -120,91 +268,148 @@ public final class AguiAgent {
         return UUID.randomUUID().toString();
     }
 
-    private Reply begin(AgentArtsRuntimeApp app, Context ctx, ObjectNode input, String scope) {
-        ProtocolWire.agui(input);
-        String v = input.path("protocolVersion").asText("1.0");
-        if (v.matches("[0-9]+\\.[0-9]+")) require(v.matches("0*1\\.[0-9]+"));
-        String thread = input.path("threadId").asText(), id = input.path("runId").asText();
+    private Reply handle(
+            AgentArtsRuntimeApp app,
+            RoutingContext rc,
+            String action,
+            Context ctx,
+            ObjectNode input,
+            String scope)
+            throws Exception {
+        boolean stop = "stop".equals(action);
+        String thread = input.path("threadId").textValue(), id = input.path("runId").textValue();
+        if (!ProtocolWire.validAguiId("threadId", thread) || !ProtocolWire.validAguiId("runId", id))
+            throw new Problem(
+                    400, stop ? "INVALID_STOP" : "INVALID_AG_UI_REQUEST", "Invalid identifiers");
         Key key = new Key(namespace, ctx.principal(), scope, thread);
-        if (!active.add(key)) throw new Failure(409);
-        boolean acquired = false;
+        if (stop) return stop(key, id);
+        long after = AguiHttp.prepare(input);
+        if (textOnly && after < 0) AguiHttp.textInput(input);
+        synchronized (this) {
+            if (closed) throw new Problem(503, "RUNTIME_DRAINING", "Agent is shutting down");
+            synchronized (store instanceof AguiFileStorage file ? file.claimLock() : store) {
+                return begin(app, ctx, input, key, id, after);
+            }
+        }
+    }
+
+    private static JsonNode find(ObjectNode record, String id) {
+        for (var run : record.path("runs")) if (id.equals(run.path("id").asText())) return run;
+        return null;
+    }
+
+    private static Problem missing() {
+        return new Problem(404, "RUN_NOT_FOUND", "Run not found");
+    }
+
+    private Reply stop(Key key, String id) {
+        Live live = active.get(key);
+        if (live != null && id.equals(live.id)) live.cancel();
+        else if (find(store.read(key), id) == null) throw missing();
+        return new Reply(null, null);
+    }
+
+    private Reply begin(
+            AgentArtsRuntimeApp app,
+            Context ctx,
+            ObjectNode input,
+            Key key,
+            String id,
+            long after) {
+        var start = event("RUN_STARTED").put("threadId", key.threadId()).put("runId", id);
+        var record = store.read(key).deepCopy();
+        var old = find(record, id);
+        var live = active.get(key);
+        if (after >= 0) {
+            if (old == null) throw missing();
+            if (old.has("terminal") || old.path("failed").asBoolean())
+                throw new Problem(409, "RUN_ALREADY_TERMINAL", "Run has ended");
+            if (live == null || !live.id.equals(id)) throw missing();
+            return Reply.events(live.journal.observe(after == Long.MAX_VALUE ? after : after + 1));
+        }
+        if (old != null) throw new Problem(409, "RUN_ALREADY_EXISTS", "Run already exists");
+        if (live != null || OWNERS.contains(record.path("owner").asText()))
+            throw new Problem(409, "SESSION_UNAVAILABLE", "Session is busy");
+        var entry = MAPPER.createObjectNode().put("id", id);
+        if (!textOnly) {
+            resume(record, input);
+            if (!input.path("resume").isEmpty()) record.remove("interrupts");
+        }
+        var runs = record.withArray("runs");
+        if (input.has("parentRunId") && !textOnly)
+            start.set("parentRunId", input.get("parentRunId"));
+        entry.set("state", input.path("state").deepCopy());
+        if (runs.size() >= 8) runs.remove(0);
+        runs.add(entry);
+        if (!app.protocolSlots().tryAcquire())
+            throw new Problem(429, "RUNTIME_CAPACITY_EXCEEDED", "Service busy");
+        Live running = new Live(id, ctx, options.maxOutputBytes);
+        record.put("owner", running.owner);
+        OWNERS.add(running.owner);
         try {
-            ObjectNode record = store.read(key);
-            ArrayNode runs = record.withArray("runs");
-            var start =
-                    event("RUN_STARTED")
-                            .put("threadId", thread)
-                            .put("runId", id)
-                            .put("protocolVersion", "1.0");
-            if (input.has("parentRunId")) start.set("parentRunId", input.get("parentRunId"));
-            for (JsonNode old : runs) {
-                if (id.equals(old.path("id").asText())) {
-                    if (!old.has("terminal") || !old.path("input").equals(input))
-                        throw new Failure(409);
-                    Frame messages =
-                            encode(
-                                    event("MESSAGES_SNAPSHOT")
-                                            .set("messages", old.path("messages")));
-                    Frame state =
-                            encode(event("STATE_SNAPSHOT").set("snapshot", old.path("state")));
-                    active.remove(key);
-                    return Reply.events(
-                            Flux.just(
-                                    encode(start), messages, state, encode(old.path("terminal"))));
+            save(key, record);
+            active.put(key, running);
+            var state = new ExecutionState(key, ctx, input, record, entry, start);
+            Flux<Frame> events = running.journal.observe(0);
+            Schedulers.boundedElastic().schedule(() -> executeRun(app, state, running));
+            return Reply.events(events);
+        } catch (Throwable t) {
+            OWNERS.remove(running.owner);
+            active.remove(key, running);
+            app.protocolSlots().release();
+            throw t;
+        }
+    }
+
+    private static void resume(ObjectNode record, ObjectNode input) {
+        Map<String, JsonNode> answers = new LinkedHashMap<>();
+        for (JsonNode answer : input.path("resume")) {
+            if (answers.put(answer.path("interruptId").asText(), answer) != null)
+                throw new Problem(400, "INVALID_RESUME", "Duplicate resume entries")
+                        .detail("duplicate_interrupt", "resume", answers.size());
+        }
+        Set<String> open = new HashSet<>();
+        for (JsonNode pending : record.path("interrupts")) {
+            open.add(pending.path("id").asText());
+        }
+        if (!open.containsAll(answers.keySet()))
+            throw new Problem(400, "INVALID_RESUME", "Resume must reference a pending interrupt");
+        for (JsonNode pending : record.path("interrupts")) {
+            String id = pending.path("id").asText();
+            var answer = answers.get(id);
+            if (answer == null)
+                throw new Problem(
+                                400,
+                                "INCOMPLETE_RESUME",
+                                "Every pending interrupt needs an explicit answer")
+                        .detail("missing_interrupt", "resume", id);
+            if (pending.has("expiresAt") && "resolved".equals(answer.path("status").asText())) {
+                try {
+                    if (!Instant.parse(pending.path("expiresAt").asText()).isAfter(Instant.now()))
+                        throw new Problem(
+                                        400,
+                                        "EXPIRED_INTERRUPT",
+                                        "Expired interrupt must be cancelled")
+                                .detail("expired_interrupt", "resume", id);
+                } catch (java.time.format.DateTimeParseException ignored) {
+                    // Only a parseable expiry is enforced.
                 }
             }
-            ObjectNode entry = MAPPER.createObjectNode().put("id", id);
-            entry.set("input", input.deepCopy());
-            Map<String, JsonNode> answers = new HashMap<>();
-            require(!input.has("resume") || input.path("resume").isArray());
-            for (JsonNode answer : input.path("resume")) {
-                require(
-                        answer.path("interruptId").isTextual()
-                                && Set.of("resolved", "cancelled")
-                                        .contains(answer.path("status").asText()));
-                require(answers.put(answer.path("interruptId").asText(), answer) == null);
+        }
+    }
+
+    private void save(Key key, ObjectNode record) {
+        var runs = record.withArray("runs");
+        while (runs.size() > 1 && AguiExecutionError.bytes(record) > 3 * 1024 * 1024)
+            runs.remove(0);
+        for (; ; ) {
+            try {
+                store.save(key, record.deepCopy());
+                return;
+            } catch (Failure full) {
+                if (full.status != 503 || runs.size() <= 1) throw full;
+                runs.remove(0);
             }
-            ArrayNode resume = input.putArray("resume");
-            for (JsonNode pending : record.path("interrupts")) {
-                JsonNode answer = answers.get(pending.path("id").asText());
-                require(answer != null);
-                if (pending.has("expiresAt") && "resolved".equals(answer.path("status").asText()))
-                    require(
-                            Instant.parse(pending.path("expiresAt").asText())
-                                    .isAfter(Instant.now()));
-                resume.add(answer);
-            }
-            if (!input.has("state"))
-                input.set(
-                        "state",
-                        runs.isEmpty()
-                                ? MAPPER.createObjectNode()
-                                : runs.get(runs.size() - 1).path("state").deepCopy());
-            if (!app.protocolSlots().tryAcquire()) throw new Failure(503);
-            acquired = true;
-            if (runs.size() >= 8) runs.remove(0);
-            runs.add(entry);
-            entry.set("messages", input.path("messages").deepCopy());
-            entry.set("state", input.path("state").deepCopy());
-            store.save(key, record);
-            var execution = new ExecutionState(key, ctx, input, record, entry, start);
-            Flux<Frame> events =
-                    Flux.create(
-                            sink -> {
-                                sink.onCancel(() -> ctx.cancelled().set(true));
-                                Schedulers.boundedElastic()
-                                        .schedule(() -> executeRun(app, execution, sink));
-                            });
-            var timeout =
-                    event("RUN_ERROR")
-                            .put("code", "EXECUTION_FAILED")
-                            .put("message", "Execution timed out");
-            return Reply.events(
-                    events.timeout(java.time.Duration.ofSeconds(120), Flux.just(encode(timeout))));
-        } catch (Throwable t) {
-            active.remove(key);
-            if (acquired) app.protocolSlots().release();
-            throw t;
         }
     }
 
@@ -216,86 +421,151 @@ public final class AguiAgent {
             ObjectNode entry,
             ObjectNode start) {}
 
-    /** Release capacity only after the adapter stops, even when the HTTP stream closes earlier. */
-    private void executeRun(AgentArtsRuntimeApp app, ExecutionState state, FluxSink<Frame> sink) {
+    private static final class Live {
+        final String owner = uuid();
+        final String id;
+        final Context context;
+        final AguiJournal journal;
+        final CompletableFuture<Void> done = new CompletableFuture<>();
+
+        Live(String id, Context context, int maxBytes) {
+            this.id = id;
+            this.context = context;
+            this.journal = new AguiJournal(Math.max(512 * 1024, maxBytes));
+        }
+
+        void cancel() {
+            context.cancelled().set(true);
+        }
+    }
+
+    private void executeRun(AgentArtsRuntimeApp app, ExecutionState state, Live live) {
         var ctx = state.ctx();
         var entry = state.entry();
         var record = state.record();
         var key = state.key();
+        var timer =
+                Schedulers.parallel()
+                        .schedule(live::cancel, options.executionTimeoutMs, TimeUnit.MILLISECONDS);
+        var run =
+                new Run(
+                        ctx,
+                        state.input(),
+                        record,
+                        live.journal,
+                        () -> {
+                            require(
+                                    OWNERS.contains(live.owner)
+                                            && live.owner.equals(record.path("owner").asText()));
+                            save(key, record);
+                        });
+        run.remaining = options.maxOutputBytes - AguiExecutionError.bytes(state.start());
         try {
-            sink.next(encode(state.start()));
-            var run = new Run(ctx, state.input(), record, sink, () -> store.save(key, record));
-            JsonNode result = ctx.cancelled().get() ? null : execute.run(state.input(), run);
+            require(run.remaining >= 0);
+            live.journal.next(encode(state.start()));
+            boolean skipped = ctx.cancelled().get();
+            JsonNode result = skipped ? null : execute.run(state.input(), run);
             if (run.textId != null)
                 run.emit(event("TEXT_MESSAGE_END").put("messageId", run.textId));
-            require(run.texts.isEmpty() && run.calls.isEmpty());
+            run.events.finish();
             ObjectNode outcome =
                     ctx.cancelled().get()
                             ? MAPPER.createObjectNode().put("type", "cancelled")
                             : run.outcome;
             ObjectNode end =
-                    event("RUN_FINISHED")
-                            .put("threadId", key.threadId())
-                            .put("runId", entry.get("id").asText());
+                    event("RUN_FINISHED").put("threadId", key.threadId()).put("runId", live.id);
             end.set("outcome", outcome);
-            if (result != null && !ctx.cancelled().get()) end.set("result", result);
-            require(MAPPER.writeValueAsBytes(end).length <= run.remaining);
-            entry.set("messages", run.messages);
-            entry.set("state", run.state);
+            if (run.usage != null) end.set("usage", run.usage);
+
+            if (result != null && !"cancelled".equals(outcome.path("type").asText()))
+                end.set("result", result.deepCopy());
+            ProtocolWire.event(end);
+            require(AguiExecutionError.bytes(end) <= Math.min(run.remaining, 1024 * 1024));
+            entry.set("state", run.events.state);
             entry.set("terminal", end);
-            record.set(
-                    "interrupts",
-                    outcome.has("interrupts")
-                            ? outcome.get("interrupts")
-                            : MAPPER.createArrayNode());
-            store.save(key, record);
-            sink.next(encode(end));
-        } catch (Exception error) {
+            if (!skipped)
+                record.set(
+                        "interrupts",
+                        outcome.has("interrupts")
+                                ? outcome.get("interrupts")
+                                : MAPPER.createArrayNode());
+            record.remove("owner");
+
+            save(key, record);
+            live.journal.next(encode(end));
+        } catch (Throwable error) {
             ObjectNode failed =
-                    event("RUN_ERROR")
-                            .put("message", "Agent execution failed")
-                            .put("code", "EXECUTION_FAILED");
-            entry.set("terminal", failed);
+                    error instanceof AguiExecutionError known && !textOnly
+                            ? known.event()
+                            : AguiExecutionError.generic();
+            if (AguiExecutionError.bytes(failed) > run.remaining)
+                failed = AguiExecutionError.generic();
             try {
-                store.save(key, record);
-            } finally {
-                sink.next(encode(failed));
+                persistFailure(key, live.id, run, failed, false);
+            } catch (Exception rejected) {
+                failed = AguiExecutionError.generic();
+                try {
+                    persistFailure(key, live.id, run, failed, true);
+                } catch (Exception unavailable) {
+                    System.getLogger(AguiAgent.class.getName())
+                            .log(
+                                    System.Logger.Level.WARNING,
+                                    "AG-UI failure could not be persisted");
+                }
             }
+            live.journal.next(encode(failed));
         } finally {
-            active.remove(key);
+            timer.dispose();
             app.protocolSlots().release();
-            sink.complete();
+            OWNERS.remove(live.owner);
+            active.remove(key, live);
+            live.journal.finish();
+            live.done.complete(null);
         }
+    }
+
+    private void persistFailure(Key key, String id, Run run, ObjectNode failed, boolean minimal) {
+        var record = store.read(key).deepCopy();
+        var entry = (ObjectNode) find(record, id);
+        if (!minimal) {
+            entry.set("state", run.events.state);
+        }
+        record.remove("owner");
+        // The failed marker always fits in the space reserved by the running owner.
+        if (minimal) entry.put("failed", true);
+        else entry.set("terminal", failed);
+        save(key, record);
     }
 
     public static final class Run {
         public final Context context;
         public final JsonNode resume;
         private final ObjectNode record;
-        private final Set<String> tools = new HashSet<>();
-        private final Map<String, ObjectNode> texts = new HashMap<>(), calls = new HashMap<>();
-        private final FluxSink<Frame> output;
+        private final AguiEvents events;
+        private final AguiJournal output;
         private final Runnable save;
-        private ArrayNode messages;
-        private JsonNode state;
         private ObjectNode outcome = MAPPER.createObjectNode().put("type", "success");
         private String textId;
-        private int remaining = 1024 * 1024;
+        private int remaining;
+        private ArrayNode usage;
+
+        /** Snapshot provider call statistics for this run only. */
+        public void usage(ArrayNode values) {
+            usage = AguiExecutionError.usage(values);
+        }
+
+        public void cancel() {
+            context.cancelled().set(true);
+        }
 
         private Run(
-                Context ctx,
-                ObjectNode input,
-                ObjectNode record,
-                FluxSink<Frame> sink,
-                Runnable save) {
+                Context ctx, ObjectNode input, ObjectNode record, AguiJournal sink, Runnable save) {
             this.context = ctx;
             this.record = record;
             this.output = sink;
             this.save = save;
-            this.messages = input.path("messages").deepCopy();
-            this.state = input.path("state").deepCopy();
+            this.events = new AguiEvents(input, this::publish);
             this.resume = input.path("resume").deepCopy();
-            input.path("tools").forEach(t -> tools.add(t.path("name").asText()));
         }
 
         public JsonNode checkpoint() {
@@ -303,7 +573,7 @@ public final class AguiAgent {
         }
 
         public JsonNode state() {
-            return state.deepCopy();
+            return events.state.deepCopy();
         }
 
         public void saveCheckpoint(JsonNode value) {
@@ -319,8 +589,10 @@ public final class AguiAgent {
             Set<String> ids = new HashSet<>();
             for (JsonNode item : items)
                 require(
-                        item.path("id").isTextual()
-                                && !item.path("id").asText().isEmpty()
+                        item.path("reason").isTextual()
+                                && item.path("id").isTextual()
+                                && ProtocolWire.validAguiId(
+                                        "interruptId", item.path("id").textValue())
                                 && ids.add(item.path("id").asText()));
             if (checkpoint != null) saveCheckpoint(checkpoint);
             outcome = MAPPER.createObjectNode().put("type", "interrupt");
@@ -336,7 +608,7 @@ public final class AguiAgent {
         }
 
         public String callTool(String name, JsonNode args) {
-            require(tools.contains(name));
+            require(name != null && !name.isBlank());
             String id = uuid();
             emit(event("TOOL_CALL_START").put("toolCallId", id).put("toolCallName", name));
             emit(event("TOOL_CALL_ARGS").put("toolCallId", id).put("delta", args.toString()));
@@ -353,72 +625,19 @@ public final class AguiAgent {
         }
 
         public void emit(ObjectNode event) {
-            require(!context.cancelled().get() && event.path("type").isTextual());
-            ProtocolWire.event(event);
-            String type = event.path("type").asText(), mid = event.path("messageId").asText();
-            String tid = event.path("toolCallId").asText();
-            Frame frame = encode(event);
-            remaining -= frame.wire().getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+            if ("TOOL_CALL_RESULT".equals(event.path("type").asText())
+                    && event.has("content")
+                    && !ProtocolWire.isToolContent(event.path("content")))
+                event = event.deepCopy().put("content", event.get("content").toString());
+            events.emit(event);
+        }
+
+        private void publish(ObjectNode event) {
+            int bytes = AguiExecutionError.bytes(event);
+            require(bytes <= 1024 * 1024);
+            remaining -= bytes;
             require(remaining >= 0);
-            switch (type) {
-                case "RUN_STARTED", "RUN_FINISHED", "RUN_ERROR" ->
-                        throw new IllegalArgumentException("Reserved event");
-                case "MESSAGES_SNAPSHOT" -> messages = event.path("messages").deepCopy();
-                case "STATE_SNAPSHOT" -> state = event.path("snapshot").deepCopy();
-                case "STATE_DELTA" -> {
-                    try {
-                        state = JsonPatch.fromJson(event.path("delta")).apply(state);
-                    } catch (Exception ex) {
-                        throw new IllegalArgumentException("Invalid state patch");
-                    }
-                }
-                case "TEXT_MESSAGE_START" -> {
-                    require(!texts.containsKey(mid));
-                    texts.put(
-                            mid,
-                            messages.addObject()
-                                    .put("role", event.path("role").asText("assistant"))
-                                    .put("id", mid)
-                                    .put("content", ""));
-                }
-                case "TEXT_MESSAGE_CONTENT" -> {
-                    ObjectNode text = texts.get(mid);
-                    text.put(
-                            "content",
-                            text.path("content").asText() + event.path("delta").asText());
-                }
-                case "TEXT_MESSAGE_END" -> require(texts.remove(mid) != null);
-                case "TOOL_CALL_START" -> {
-                    ObjectNode fn =
-                            messages.addObject()
-                                    .put("role", "assistant")
-                                    .put("id", uuid())
-                                    .putArray("toolCalls")
-                                    .addObject()
-                                    .put("type", "function")
-                                    .put("id", tid)
-                                    .putObject("function");
-                    calls.put(
-                            tid,
-                            fn.put("name", event.path("toolCallName").asText())
-                                    .put("arguments", ""));
-                }
-                case "TOOL_CALL_ARGS" -> {
-                    ObjectNode fn = calls.get(tid);
-                    fn.put(
-                            "arguments",
-                            fn.path("arguments").asText() + event.path("delta").asText());
-                }
-                case "TOOL_CALL_END" -> require(calls.remove(tid) != null);
-                case "TOOL_CALL_RESULT" ->
-                        messages.addObject()
-                                .put("role", "tool")
-                                .put("id", mid)
-                                .put("toolCallId", tid)
-                                .set("content", event.path("content"));
-                default -> {}
-            }
-            output.next(frame);
+            output.next(encode(event));
         }
     }
 }

@@ -21,6 +21,15 @@ import javax.crypto.spec.SecretKeySpec;
 /** Single-process private directory. Use a separate directory per application. */
 public final class AguiFileStorage implements AguiAgent.Storage {
     private final Path directory;
+
+    // Separate handles to the same single-process directory share a claim lock.
+    private static final Object[] LOCKS =
+            java.util.stream.IntStream.range(0, 64).mapToObj(i -> new Object()).toArray();
+
+    Object claimLock() {
+        return LOCKS[Math.floorMod(directory.hashCode(), LOCKS.length)];
+    }
+
     private final SecretKeySpec secret;
     private final SecureRandom random = new SecureRandom();
 

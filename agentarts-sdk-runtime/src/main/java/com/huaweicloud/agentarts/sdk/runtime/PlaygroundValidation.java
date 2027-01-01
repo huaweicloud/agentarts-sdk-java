@@ -39,12 +39,18 @@ final class PlaygroundValidation {
     }
 
     static void validate(JsonNode input) {
+        validate(input, new RuntimeProtocols.PlaygroundLimits());
+    }
+
+    static void validate(JsonNode input, RuntimeProtocols.PlaygroundLimits limits) {
         text(input.path("query"), 1, 1048576);
         if (input.has("system_prompt")) text(input.get("system_prompt"), 0, 32768);
-        for (var name : entries(input, "allowed_tools", 100)) text(name, 1, 128);
+        for (var name : entries(input, "allowed_tools", limits.maxAllowedTools()))
+            text(name, 1, 128);
         for (String field : List.of("skills", "plugins")) {
             boolean plugin = field.equals("plugins");
-            for (var item : entries(input, field, plugin ? 10 : 50)) {
+            for (var item :
+                    entries(input, field, plugin ? limits.maxPlugins() : limits.maxSkills())) {
                 var archive = plugin ? item : item.path("obs");
                 text(archive.path("name"), 1, 128);
                 https(archive.path("obs_url"), 16383);
@@ -74,7 +80,7 @@ final class PlaygroundValidation {
             endpoint(tool);
             require(text(tool.path("name"), 1, 64).matches("[A-Za-z0-9_-]+"));
         }
-        for (var server : entries(tools, "mcp_config", 50)) {
+        for (var server : entries(tools, "mcp_config", limits.maxMcpServers())) {
             endpoint(server);
             require(
                     text(server.path("id"), 36, 36)

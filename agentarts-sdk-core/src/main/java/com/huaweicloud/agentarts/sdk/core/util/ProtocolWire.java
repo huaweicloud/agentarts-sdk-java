@@ -1,6 +1,7 @@
 package com.huaweicloud.agentarts.sdk.core.util;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import java.net.URI;
@@ -25,49 +26,194 @@ public final class ProtocolWire {
         if (!valid) throw new IllegalArgumentException("Invalid protocol input");
     }
 
-    public static void agui(JsonNode input) {
-        for (String key : List.of("threadId", "runId"))
-            require(input.path(key).isTextual() && !input.path(key).asText().isEmpty());
-        for (String key : List.of("tools", "messages", "context"))
-            require(input.path(key).isArray());
-        require(!input.has("protocolVersion") || input.get("protocolVersion").isTextual());
-        for (JsonNode message : input.path("messages")) {
-            require(
-                    message.path("id").isTextual()
-                            && Set.of(
-                                            "user",
-                                            "assistant",
-                                            "developer",
-                                            "tool",
-                                            "system",
-                                            "activity",
-                                            "reasoning")
-                                    .contains(message.path("role").asText()));
+    public static final class AguiInputException extends IllegalArgumentException {
+        private final String code;
+        private final ArrayNode detail;
+
+        AguiInputException(String code, String message, ArrayNode detail) {
+            super(message);
+            this.code = code;
+            this.detail = detail;
         }
-        for (JsonNode tool : input.path("tools")) require(tool.path("name").isTextual());
+
+        public String code() {
+            return code;
+        }
+
+        public ArrayNode detail() {
+            return detail.deepCopy();
+        }
     }
 
+    public static boolean validChannel(String channel) {
+        return channel != null && channel.matches("[^\\x00-\\x1f\\x7f]{1,64}");
+    }
+
+    public static boolean validAguiId(String field, String value) {
+        if (value == null || value.isEmpty() || value.codePointCount(0, value.length()) > 128)
+            return false;
+        return switch (field) {
+            case "threadId" -> value.matches("[A-Za-z0-9_-]{1,64}");
+            case "runId" -> value.matches("[^\\x00-\\x1f\\x7f]+");
+            default -> true;
+        };
+    }
+
+    public static boolean isToolContent(JsonNode content) {
+        return AguiInput.toolContent(content);
+    }
+
+    /** Last received sequence, or -1 for a new run. */
+    public static long attachSequence(JsonNode body) {
+        var options = body.at("/forwardedProps/agentarts");
+        if (options.isMissingNode() || (options.isObject() && !options.has("attach"))) return -1;
+        var cursor = options.at("/attach/afterSequence");
+        if (!cursor.isIntegralNumber()
+                || !cursor.canConvertToLong()
+                || cursor.longValue() < 0
+                || !body.path("messages").isArray()
+                || !body.path("messages").isEmpty()
+                || !body.path("resume").isEmpty())
+            throw new AguiInputException(
+                    "INVALID_ATTACH", "Invalid attach input", JsonUtils.MAPPER.createArrayNode());
+        return cursor.longValue();
+    }
+
+    public static void normalizeAgui(ObjectNode input) {
+        new AguiInput().normalize(input);
+    }
+
+    public static ArrayNode aguiMessages(JsonNode input) {
+        return AguiInput.validateMessages(input);
+    }
+
+    public static void agui(JsonNode input) {
+        require(input instanceof ObjectNode);
+        normalizeAgui((ObjectNode) input);
+    }
+
+    private static final Map<String, List<String>> EVENT_FIELDS =
+            Map.ofEntries(
+                    Map.entry("RUN_ERROR", List.of("message")),
+                    Map.entry("RUN_STARTED", List.of("threadId", "runId")),
+                    Map.entry("RUN_FINISHED", List.of("threadId", "runId")),
+                    Map.entry("TEXT_MESSAGE_START", List.of("messageId")),
+                    Map.entry("TEXT_MESSAGE_END", List.of("messageId")),
+                    Map.entry("TEXT_MESSAGE_CONTENT", List.of("messageId", "delta")),
+                    Map.entry("TEXT_MESSAGE_CHUNK", List.of()),
+                    Map.entry("TOOL_CALL_START", List.of("toolCallId", "toolCallName")),
+                    Map.entry("TOOL_CALL_ARGS", List.of("toolCallId", "delta")),
+                    Map.entry("TOOL_CALL_END", List.of("toolCallId")),
+                    Map.entry("TOOL_CALL_CHUNK", List.of()),
+                    Map.entry("TOOL_CALL_RESULT", List.of("messageId", "toolCallId")),
+                    Map.entry("STATE_SNAPSHOT", List.of()),
+                    Map.entry("STATE_DELTA", List.of()),
+                    Map.entry("MESSAGES_SNAPSHOT", List.of()),
+                    Map.entry("STEP_STARTED", List.of("stepName")),
+                    Map.entry("STEP_FINISHED", List.of("stepName")),
+                    Map.entry("CUSTOM", List.of("name")),
+                    Map.entry("RAW", List.of()),
+                    Map.entry("REASONING_START", List.of("messageId")),
+                    Map.entry("REASONING_END", List.of("messageId")),
+                    Map.entry("REASONING_MESSAGE_START", List.of("messageId", "role")),
+                    Map.entry("REASONING_MESSAGE_END", List.of("messageId")),
+                    Map.entry("REASONING_MESSAGE_CONTENT", List.of("messageId", "delta")),
+                    Map.entry("REASONING_MESSAGE_CHUNK", List.of()),
+                    Map.entry(
+                            "REASONING_ENCRYPTED_VALUE",
+                            List.of("entityId", "subtype", "encryptedValue")),
+                    Map.entry("ACTIVITY_SNAPSHOT", List.of("messageId", "activityType")),
+                    Map.entry("ACTIVITY_DELTA", List.of("messageId", "activityType")),
+                    Map.entry("SUBAGENT_STARTED", List.of("subagentRunId", "name")),
+                    Map.entry("SUBAGENT_FINISHED", List.of("subagentRunId")),
+                    Map.entry("SUBAGENT_ERROR", List.of("subagentRunId", "message")));
+
     public static void event(JsonNode data) {
-        String kind = data.path("type").asText("");
-        require(data.path("type").isTextual() && !kind.isEmpty());
-        List<String> fields =
-                switch (kind) {
-                    case "RUN_ERROR" -> List.of("message");
-                    case "RUN_STARTED", "RUN_FINISHED" -> List.of("threadId", "runId");
-                    case "TEXT_MESSAGE_START", "TEXT_MESSAGE_END" -> List.of("messageId");
-                    case "TEXT_MESSAGE_CONTENT" -> List.of("messageId", "delta");
-                    case "TOOL_CALL_START" -> List.of("toolCallId", "toolCallName");
-                    case "TOOL_CALL_ARGS" -> List.of("toolCallId", "delta");
-                    case "TOOL_CALL_END" -> List.of("toolCallId");
-                    case "TOOL_CALL_RESULT" -> List.of("toolCallId", "messageId");
-                    case "STEP_STARTED", "STEP_FINISHED" -> List.of("stepName");
-                    case "CUSTOM" -> List.of("name");
-                    default -> List.of();
-                };
-        for (String name : fields) require(data.path(name).isTextual());
-        if (kind.equals("STATE_DELTA")) require(data.path("delta").isArray());
-        if (kind.equals("MESSAGES_SNAPSHOT")) require(data.path("messages").isArray());
-        if (kind.equals("STATE_SNAPSHOT")) require(data.has("snapshot"));
+        var kind = data.path("type").asText("");
+        var required = EVENT_FIELDS.get(kind);
+        require(required != null);
+        for (String name : required) require(data.path(name).isTextual());
+        for (String name :
+                List.of(
+                        "subagentRunId",
+                        "parentRunId",
+                        "protocolVersion",
+                        "parentMessageId",
+                        "parentSubagentRunId",
+                        "parentToolCallId")) require(!data.has(name) || data.get(name).isTextual());
+        for (String field : List.of("threadId", "runId", "parentRunId"))
+            if (data.has(field)) require(validAguiId(field, data.path(field).textValue()));
+        if (kind.equals("RUN_ERROR") && data.has("code")) require(data.path("code").isTextual());
+        if (kind.endsWith("_CHUNK"))
+            for (String name : List.of("messageId", "toolCallId", "toolCallName", "delta", "name"))
+                require(!data.has(name) || data.get(name).isTextual());
+        require(!data.has("timestamp") || data.path("timestamp").isNumber());
+        require(!data.has("metadata") || data.path("metadata").isObject());
+        if (data.has("usage")) {
+            require(data.get("usage").isArray());
+            for (var entry : data.get("usage")) {
+                require(entry.isObject());
+                for (String key : List.of("model", "provider"))
+                    require(!entry.has(key) || entry.get(key).isTextual());
+                for (String key :
+                        List.of(
+                                "inputTokens",
+                                "outputTokens",
+                                "totalTokens",
+                                "reasoningTokens",
+                                "cachedInputTokens",
+                                "cacheWriteInputTokens")) {
+                    if (!entry.has(key)) continue;
+                    JsonNode count = entry.get(key);
+                    require(
+                            count.isIntegralNumber()
+                                    && count.canConvertToLong()
+                                    && count.longValue() >= 0
+                                    && count.longValue() <= 9007199254740991L);
+                }
+            }
+        }
+        switch (kind) {
+            case "STATE_DELTA" -> require(data.path("delta").isArray());
+            case "STATE_SNAPSHOT" -> require(data.has("snapshot"));
+            case "MESSAGES_SNAPSHOT" -> aguiMessages(data.path("messages"));
+            case "ACTIVITY_SNAPSHOT" -> require(data.path("content").isObject());
+            case "ACTIVITY_DELTA" -> require(data.path("patch").isArray());
+            case "TOOL_CALL_RESULT" -> require(isToolContent(data.path("content")));
+            case "REASONING_MESSAGE_START" ->
+                    require(data.path("role").asText().equals("reasoning"));
+            case "REASONING_ENCRYPTED_VALUE" ->
+                    require(Set.of("message", "tool-call").contains(data.path("subtype").asText()));
+            case "TEXT_MESSAGE_START", "TEXT_MESSAGE_CHUNK" ->
+                    require(
+                            !data.has("role")
+                                    || Set.of("developer", "system", "assistant", "user")
+                                            .contains(data.path("role").asText()));
+            case "RUN_FINISHED" -> {
+                if (data.has("outcome")) {
+                    var outcome = data.get("outcome");
+                    String type = outcome.path("type").asText();
+                    require(Set.of("success", "cancelled", "interrupt").contains(type));
+                    if (type.equals("interrupt")) {
+                        var interrupts = outcome.path("interrupts");
+                        require(interrupts.isArray() && !interrupts.isEmpty());
+                        for (var item : interrupts) {
+                            require(
+                                    validAguiId("id", item.path("id").textValue())
+                                            && item.path("reason").isTextual());
+                            for (var key :
+                                    List.of("subagentRunId", "message", "toolCallId", "expiresAt"))
+                                require(!item.has(key) || item.get(key).isTextual());
+                            for (var key : List.of("responseSchema", "metadata"))
+                                require(!item.has(key) || item.get(key).isObject());
+                        }
+                    }
+                }
+            }
+            default -> {
+                /* required fields already validated */
+            }
+        }
     }
 
     public static List<String> playground(JsonNode body) {

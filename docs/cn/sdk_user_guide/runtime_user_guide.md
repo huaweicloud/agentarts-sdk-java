@@ -545,96 +545,83 @@ try (LocalRuntimeClient client = new LocalRuntimeClient(3000, "127.0.0.1", 60)) 
 | `getPort()` | 获取端口 |
 | `getHost()` | 获取主机 |
 
-## AG-UI 与 Managed Chat
+## AgentArts 对话、OpenAI Chat Completions 与 AG-UI
 
-在应用启动前挂载所需的协议。仅创建 `AgentArtsRuntimeApp` 时，原有 `/invocations`、`/ping` 和 `/ws` 保持原来的行为。部署到 AgentArts 时使用前缀匹配，客户端会自动在容器路径前加上 `/runtimes/{runtime_name}/invocations`。请将数据面地址配置为网关源地址。
+容器直接接收下表中的相对路径。通过 AgentArts 网关调用时，在路径前加 `/agents/{agent_name}/invocations`。
 
-| 容器路径 | 客户端方法 | 返回内容 |
-|---|---|---|
-| POST /ag-ui | `invokeAgui` | 按 type 区分的事件，RUN_FINISHED 或 RUN_ERROR 结束 |
-| POST /v1/chat/completions | `invokeChat` | 发起对话或提交续答，保留 SSE 的 event、id 和 data |
-| POST /v1/chat/playground | `invokeChatPlayground` | 仅本轮生效的配置，需提供调试回调 |
-| POST /v1/chat/interrupt | `invokeChatInterrupt` | 单个 JSON 回执，省略请求体时默认为 cancel |
-| GET /v1/chat/history | `showChatHistory` | 按页读取历史，空页仍有 status 为 done 的终帧 |
+| 方法与路径 | 契约 |
+|---|---|
+| `POST /v1/chat/completions` | AgentArts 对话与人工续答。新请求带 `query`，续答带待处理的 `request_id`、`source`、`status` 和相应的回答。返回 AgentArts SSE。 |
+| `POST /v1/chat/playground` | AgentArts 调试对话。由 Playground 适配器接收系统提示词、技能及工具配置，返回 AgentArts SSE。 |
+| `GET /v1/chat/history` | 按会话和 `page_idx` 读取历史，固定每页 50 条，返回 `history.message` SSE。 |
+| `POST /v1/chat/interrupt` | AgentArts 执行控制。支持 `cancel`、`supplement`、`pause`、`resume`，返回带 `ok` 与 `request_id` 的 JSON。 |
+| `POST /openai/v1/chat/completions` | 发送本轮 `messages`，按需设置 `model` 和 `stream`。返回 `chat.completion` JSON 或 `chat.completion.chunk` SSE，正常流式响应以 `[DONE]` 结束。 |
+| `POST /ag-ui/agent` | 启动或续接 AG-UI 执行，返回含数字 `id` 的 SSE。 |
+| `POST /ag-ui/agent/stop` | 停止 AG-UI 执行。请求带原 `threadId` 和 `runId`，成功与记录仍保留时的重复停止均返回 204，未知执行返回 404。 |
 
-### 挂载服务端
+[AgentArts API 设计文档](page://page_416eea86b3e48191b4bbecb36a2bdc9e) · [OpenAI Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)
 
-```java
-import com.huaweicloud.agentarts.sdk.runtime.AgentArtsRuntimeApp;
-import com.huaweicloud.agentarts.sdk.runtime.AguiAgent;
-import com.huaweicloud.agentarts.sdk.runtime.RuntimeProtocols;
-import io.vertx.ext.web.RoutingContext;
-import java.util.function.Function;
+### 接入一个自定义 Harness
 
-class ProtocolSetup {
-    static void configure(AgentArtsRuntimeApp app,
-            Function<RoutingContext, RuntimeProtocols.Principal> authenticate,
-            RuntimeProtocols.ManagedChat adapter) {
-        var agent = new AguiAgent("orders", new AguiAgent.MemoryStorage(), (input, run) -> {
-            run.emitText("已收到请求");
-            return null;
-        });
-        agent.mount(app, authenticate, RuntimeProtocols.Context::sessionId);
-        RuntimeProtocols.mountManagedChatHttp(app, authenticate, adapter, false);
-    }
-}
-```
+在 `app.run` 之前调用一次 `RuntimeProtocols.mountManagedAgent`。实现 `RuntimeProtocols.ManagedAgentHarness`，把下列回调转给现有框架。SDK 负责路由、协议校验和事件封装。应用负责认证、历史、模型推理、工具授权、执行和清理。
 
-实现 `RuntimeProtocols.ManagedChat` 接口提供对话、续答、历史和控制回调。需要 Playground 时改为实现它的子接口 `RuntimeProtocols.Playground`。回调返回的 `Execution` 可携带后台任务的完成信号，用于保持并发名额直到任务结束。参考 [路由测试](../../../agentarts-sdk-runtime/src/test/java/com/huaweicloud/agentarts/sdk/runtime/ProtocolRoutesTest.java)。
-
-### 调用客户端
+| 接口 | Java 回调 |
+|---|---|
+| Managed Chat | `startChat`、`answerQuestion`、`startPlayground`、`readHistory`、`interrupt` |
+| OpenAI | `complete`，返回 `OpenAiExecution.json(...)` 或 `OpenAiExecution.stream(...)` |
+| AG-UI | `run`，使用 `run.emitText(...)`、`run.emit(...)`、`run.interrupt(...)`，停止时检查 `run.context.cancelled().get()` |
 
 ```java
-import com.fasterxml.jackson.databind.JsonNode;
-import com.huaweicloud.agentarts.sdk.service.runtime.RuntimeClient;
-import java.util.Map;
-import reactor.core.publisher.Flux;
-
-class OrderChat {
-    static Flux<JsonNode> query(RuntimeClient client, String runtime, String session) {
-        return client.invokeChat(runtime, session, Map.of("query", "查询订单"));
-    }
-}
+// authenticate 根据凭据解析可信的租户和用户，harness 是用户自己的适配器。
+var app = new AgentArtsRuntimeApp();
+var registration = RuntimeProtocols.mountManagedAgent(
+        app, authenticate, harness, false, "my-model", Set.of("none", "low", "high"));
+app.run(8080);
 ```
 
-调用方持有已配置认证与数据面地址的 `RuntimeClient`，在流结束后关闭客户端。订阅返回的 Flux 才会消费流，提前停止时取消订阅。控制接口返回 `Mono<JsonNode>`。AG-UI 流在缺少终态时报告流错误。
+七个接口均需 `X-Hw-Agentarts-Session-Id`。只有确认网关完成认证并消费了 Authorization 时才启用 `trustedGateway`，认证回调仍要校验可信身份。网关按会话路由到实例。默认 AG-UI 存储在进程内，重启会丢失缓存和待答记录。可通过 `registration.close()` 注销，关闭应用也会释放注册资源。
 
-### 在 AgentArts 上验证路由和身份
+### OpenAI 客户端
 
-1. 创建 HTTP 运行时时选用[前缀匹配](https://support.huaweicloud.com/highcode-agentarts/agentarts_10_131.html)（`PREFIX_MATCH`）。数据面地址只填网关源地址，例如 `https://<gateway>`。客户端会拼接运行时名称及路径，请勿在地址中重复填写 `/invocations`。
-2. 先调用标准入口 `POST /runtimes/{name}/invocations`，再调用 `GET /runtimes/{name}/invocations/ping`（容器需提供 `/ping`）。前者成功而后者返回 404 时，先核对运行时版本、匹配模式和容器路由。
-3. 按[认证鉴权说明](https://support.huaweicloud.com/api-agentarts/agentarts_07_0005.html)配置入站认证。使用 IAM V11 时指定网关区域，临时凭证需同时提供 AK、SK 和安全令牌。同一会话沿用同一个会话 ID，另一个会话使用不同 ID。
-4. 如果健康接口正常而协议返回 401，请分别核对网关认证和应用的身份回调。不要用客户端自己填写的用户 ID、会话 ID 或任意标记头证明身份。
+本机直连的 `base_url` 为 `http://127.0.0.1:8080/openai/v1`。云端地址为 `https://<gateway>/agents/{agent_name}/invocations/openai/v1`。配置后调用官方 SDK 的 `chat.completions.create`。
 
-上方示例使用 Managed Chat 直连模式。仅当部署能确保所有请求都来自已认证的可信网关，且容器无法被绕过网关直接访问时，可以把挂载调用替换为以下形式。
+- HTTP 可省略 `model`，使用要求填写模型的客户端时可传 `agentarts`。具体名称须匹配挂载时的绑定模型，和网关中的智能体名称无关。未配置绑定模型时只接受省略或别名。
+- 复用会话时只传本轮的一条或多条 `user` 消息。内容可为文本或由 text、image_url、input_audio、file 组成的数组。图片支持 original，URL 和音频数据不能为空白。实际媒体处理交给 Harness。
+- `reasoning_effort` 为 JSON null 时客户端和服务端都会移除该字段。字符串 none 属于显式档位。支持 none、minimal、low、medium、high、xhigh、max，可在挂载时限制允许集合，未配置集合时由 Harness 判断能力。
+- 不接受 `query`、`agent_config` 及客户端工具参数 `tools`、`tool_choice`、`parallel_tool_calls`、`functions`、`function_call`。其余未定义的模型选项原样交给 Harness。
+- 只返回一个序号为 0 的候选，首帧标识 assistant。中间帧 `finish_reason` 为 null，结束帧为 stop。仅当 `stream=true` 且 `stream_options.include_usage=true` 时在普通帧和结束帧输出 `usage: null`，有统计再追加空 choices 的用量帧。计数可以为零，不能为负。非流式没有统计时省略 usage。
+- 流内失败返回 error，不再发送 `[DONE]`。客户端应区分正常终止和断流。
 
-```java
-RuntimeProtocols.mountManagedChatHttp(app, authenticate, adapter, true);
+云端使用运行时入站鉴权，Bearer 模式使用标准 SDK 认证头，IAM 模式使用签名适配。 [AgentArts 鉴权文档](https://support.huaweicloud.com/api-agentarts/agentarts_07_0005.html)
+
+### AG-UI 启动、重连和停止
+
+- 启动和续传必传 `threadId`、`runId`、`state`、`messages`、`context`、`forwardedProps`。空对象和空数组分别使用 `{}` 和 `[]`。普通启动至少一条 user 消息，续答或续传可用空消息。自定义参数放入 forwardedProps，agentarts 命名空间留给平台。可选渠道头 `X-Channel-Id` 默认为 web。
+- 仅由服务端选择、授权和执行工具。请求中的 tools 和 protocolVersion 原样透传。SDK 不输出 pendingToolCallIds，统计信息放在终态事件的 usage 数组。
+
+- 启动、续传和停止都须发送 `X-Hw-Agentarts-Session-Id`，与 `threadId` 完全一致。冲突返回 `400 SESSION_ID_MISMATCH`。会话头用于路由，授权仍由应用认证回调验证。
+- SSE 从 `id: 0` 的 `RUN_STARTED` 开始。重连沿用原 `threadId` 和 `runId`，使用空 `messages`，在 `forwardedProps.agentarts.attach.afterSequence` 填入最后收到的完整事件序号。任务仍在原实例执行且缓存可用时，仅补发更大的序号。同一执行只接受一个接收连接。
+- Stop 使用双 ID，协作取消后原流以 `RUN_FINISHED` 和 `outcome.type=cancelled` 结束，取消时不返回业务结果或待答问题。执行或收尾失败时收到 `RUN_ERROR`。HTTP `204` 是停止回执。适配器应响应取消信号并清理资源。
+- 人工输入通过 `RUN_FINISHED` 的 `outcome.interrupts[]` 通知。回答时使用新的 `runId`，将每个待回答项的 ID 填到 `resume[].interruptId`。服务端校验待回答项归属与消费状态。
+- 文本、图片、音频、视频和文档按 AG-UI 消息的内容片段表示。服务端工具结果支持文本和内容片段数组，其他 JSON 值序列化为字符串。实际媒体和工具能力由应用适配器决定，文件授权由 AgentArts 环境处理。
+
+[AG-UI Interrupts 规范](https://docs.ag-ui.com/concepts/interrupts) · [阿里云 AgentCore AG-UI 协议](https://help.aliyun.com/zh/agentcore/ag-ui-protocol-reference)
+
+### 分开挂载与客户端调用
+
+- `RuntimeProtocols.mountManagedChatHttp(app, authenticate, adapter, trustedGateway)` 挂载 AgentArts 路由，其中 playground 需实现 `Playground`。对话适配器返回包含 AgentArts 事件流的 `Execution`。
+- `RuntimeProtocols.mountOpenAiChatHttp(app, authenticate, openAiAdapter, trustedGateway)` 挂载 OpenAI 路由。回调返回 `OpenAiExecution.json(...)` 或 `OpenAiExecution.stream(...)`。
+- `new AguiAgent(namespace, store, execute).mount(app, authenticate)` 挂载两条 AG-UI 路由。执行回调可用 `run.emitText(...)` 或 `run.emit(...)` 发事件，处理 `run.context.cancelled()` 所指示的停止。
+- `RuntimeClient.invokeChat` 用于 AgentArts SSE，`invokeOpenAiChat` 发出单个完整响应或逐块发出流式响应。`invokeAgui` 发出包含 `id` 和 `data` 的对象，`stopAgui` 成功时完成 `Mono<Void>`。
+
+### 本地复测
+
+在仓库根目录、JDK 17 和 Maven 3.9 环境执行。下列用例只访问回环地址，不需要云端凭据或大模型。
+
+```bash
+mvn -pl agentarts-sdk-examples -am test -Dtest=ManagedAgentEchoTest,Agui*,OpenAi*,*Protocol*,ManagedChatParityTest -Dsurefire.failIfNoSpecifiedTests=false
 ```
 
-该选项只改变 Managed Chat 对原始认证头的检查。应用仍须验证可信身份信息并返回稳定的租户和主体，无法验证时应拒绝。AG-UI 也需要单独配置身份回调。不要假设网关会转发原始 `Authorization`，也不要同时要求该头携带 IAM 签名和业务 Bearer 令牌。
+[ManagedAgentEchoTest](../../../agentarts-sdk-examples/src/test/java/com/huaweicloud/agentarts/examples/ManagedAgentEchoTest.java) 启动临时网关和 Java 服务，使用 Java RuntimeClient 调用七条路径。预期历史只包含普通对话的两条消息，OpenAI 返回一条完整回答或三条数据块加一条用量帧，AG-UI 执行成功且连续两次停止均返回 204。用例结束时释放端口。
 
-### 流式请求验收
-
-- AG-UI 应核对首尾事件中的 `threadId` 和 `runId`。成功路径以 `RUN_FINISHED` 结束。若提前退出，主动释放流。
-- Managed Chat 收到 `chat.ask_user_question` 后，提交续答时沿用会话和问题来源，使用问题的 `data.request_id`。验证同一问题只能消费一次，不要把外层 SSE 的轮次 ID 当作问题 ID。
-- 取消时保持原流打开，先检查中断回执，再从原流确认业务确实停止。历史分页逐页读取，空页也应有 `status=done` 终帧。
-- 断开连接后重新请求只能验证会话是否仍可用。若要验证断点续传或持久化，需要独立测试恢复位置及进程重启后的状态。
-
-### 接入约束
-
-- 示例中的认证函数由应用提供，应验证调用凭据并返回稳定的租户和主体。认证失败时拒绝访问。会话 ID 和用户 ID 不能代替认证。使用 IAM V11 时不要再附带 Bearer 令牌。
-- 新对话由服务端生成轮次 ID。收到 `chat.ask_user_question` 时，从 `data.request_id` 读取问题 ID，保留原 `source` 和会话。续答中的 `status` 取 `answered` 或 `skipped`。回答示例见下方。外层 SSE 的 id 可以仍是原轮次 ID。
-- 业务适配器负责验证问题归属、原子消费答案、历史持久化和中断行为。只有实现 Playground 回调时才挂载调试路由并启用进程内问题跟踪。适配器在续答时可返回所属轮次 ID，已跟踪的问题会核对该 ID。
-- 首帧或心跳前执行失败会返回 HTTP 500 和 JSON。流已开始时服务端通过 `chat.error` 结束。正常完成不会触发 Managed Chat 的取消信号，提前断开时适配器应尽快停止相关工作。
-- AG-UI 的相同请求可重放已保留的消息和状态快照。相同 runId 携带不同输入会返回 409。恢复中断时保留 threadId，使用新的 runId，并在 resume 数组中逐项回答待处理的 interruptId。
-- 默认存储在进程内。持久化存储使用应用独占的私有目录和独立密钥，不同进程不要共享同一文件。需要隔离会话时请明确设置会话范围解析函数。
-
-```json
-{
-  "request_id": "question-1",
-  "source": "permission_interrupt",
-  "status": "answered",
-  "answers": [{"selected_options": ["yes"]}]
-}
-```
+也可在 IDE 中设置环境变量 `DEMO_TOKEN` 后运行 [ManagedAgentEcho](../../../agentarts-sdk-examples/src/main/java/com/huaweicloud/agentarts/examples/ManagedAgentEcho.java)，默认监听 127.0.0.1:8080。示例仅供单用户本地验证，OpenAI 用量按空白分词演示。生产环境应替换认证、存储、用量和任务取消实现。

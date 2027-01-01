@@ -74,6 +74,7 @@ public class AgentArtsRuntimeApp {
     private final Vertx vertx;
     private final boolean ownVertx;
     private volatile long maxRequestBodyBytes = DEFAULT_MAX_REQUEST_BODY_BYTES;
+    private volatile boolean requestLimitConfigured;
 
     // Handlers (volatile: set on user thread, read on Vert.x event-loop thread)
     private volatile BiFunction<Map<String, Object>, RequestContext, Object> entrypointHandler;
@@ -91,6 +92,16 @@ public class AgentArtsRuntimeApp {
     private final java.util.concurrent.atomic.AtomicInteger activeTaskCount =
             new java.util.concurrent.atomic.AtomicInteger();
     private final List<java.util.function.Consumer<Router>> protocols = new ArrayList<>();
+
+    // Protocols that enforce their own streaming body limit must run before aggregation.
+    private final List<java.util.function.Consumer<Router>> streamingProtocols = new ArrayList<>();
+
+    void registerStreamingProtocol(java.util.function.Consumer<Router> protocol) {
+        synchronized (lifecycleLock) {
+            if (httpServer != null || closed) throw new IllegalStateException("Register protocols before startup");
+            streamingProtocols.add(protocol);
+        }
+    }
 
     void registerProtocol(java.util.function.Consumer<Router> protocol) {
         synchronized (lifecycleLock) {
@@ -166,6 +177,12 @@ public class AgentArtsRuntimeApp {
                     "Maximum request body size cannot be changed after the server is started");
         }
         this.maxRequestBodyBytes = maximumBytes;
+        this.requestLimitConfigured = true;
+    }
+
+    // Streaming protocols can define their own default, subject to any explicit application cap.
+    long protocolBodyLimit(long protocolDefault) {
+        return requestLimitConfigured ? Math.min(maxRequestBodyBytes, protocolDefault) : protocolDefault;
     }
 
     public long getMaxRequestBodyBytes() {
@@ -289,6 +306,7 @@ public class AgentArtsRuntimeApp {
         }
 
         Router router = Router.router(vertx);
+        streamingProtocols.forEach(protocol -> protocol.accept(router));
         router.route().handler(BodyHandler.create().setBodyLimit(maxRequestBodyBytes));
 
         // Routes
@@ -634,7 +652,7 @@ public class AgentArtsRuntimeApp {
         rc.response()
                 .setStatusCode(200)
                 .putHeader("Content-Type", "text/event-stream")
-                .putHeader("Cache-Control", "no-cache")
+                .putHeader("Cache-Control", rc.response().headers().get("Cache-Control") == null ? "no-cache" : rc.response().headers().get("Cache-Control"))
                 .putHeader("Connection", "keep-alive")
                 .setChunked(true);
 
@@ -649,7 +667,7 @@ public class AgentArtsRuntimeApp {
         SseSubscriber subscriber = new SseSubscriber(rc, context);
         flux.subscribe(subscriber);
         rc.response().exceptionHandler(error -> subscriber.cancel());
-        rc.request().connection().closeHandler(ignored -> subscriber.cancel());
+        rc.response().closeHandler(ignored -> subscriber.cancel());
     }
 
     private void sendMonoResponse(RoutingContext rc, Mono<?> mono, String sessionId) {
@@ -745,8 +763,13 @@ public class AgentArtsRuntimeApp {
                 if (response.ended() || response.closed()) {
                     return;
                 }
+                if (error instanceof RuntimeProtocols.OpenAiFailure failure
+                        && !response.headWritten()) {
+                    OpenAiChat.sendFailure(response, failure);
+                    return;
+                }
                 if (error instanceof RuntimeProtocols.Failure failure && !response.headWritten()) {
-                    RuntimeProtocols.sendFailure(response, failure.status);
+                    RuntimeProtocols.sendFailure(response, failure);
                     return;
                 }
                 try {

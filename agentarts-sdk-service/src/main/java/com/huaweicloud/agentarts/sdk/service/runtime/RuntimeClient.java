@@ -5,13 +5,19 @@ import com.huaweicloud.agentarts.sdk.core.APIException;
 import com.huaweicloud.agentarts.sdk.core.Constants;
 import com.huaweicloud.agentarts.sdk.core.SignMode;
 import com.huaweicloud.agentarts.sdk.core.util.JsonUtils;
+import com.huaweicloud.agentarts.sdk.core.util.OpenAiWire;
+import com.huaweicloud.agentarts.sdk.core.util.ProtocolWire;
 import com.huaweicloud.agentarts.sdk.core.util.UrlUtils;
 import com.huaweicloud.agentarts.sdk.service.http.BaseHttpClient;
 import com.huaweicloud.agentarts.sdk.service.http.RequestConfig;
 import com.huaweicloud.agentarts.sdk.service.http.RequestResult;
 import com.huaweicloud.agentarts.sdk.service.runtime.model.*;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
@@ -251,8 +257,14 @@ public class RuntimeClient implements AutoCloseable {
                 .withTargetVersionName(targetVersionName)
                 .withConfig(config);
 
-        RequestResult result = getControlClient().post(
-                "/runtimes/" + UrlUtils.encodePathSegment(agentId, "agentId") + "/endpoints", req).block();
+        RequestResult result =
+                getControlClient()
+                        .post(
+                                "/runtimes/"
+                                        + UrlUtils.encodePathSegment(agentId, "agentId")
+                                        + "/endpoints",
+                                req)
+                        .block();
         return parseResult(result, AgentEndpointInfo.class, "create_agent_endpoint");
     }
 
@@ -272,9 +284,15 @@ public class RuntimeClient implements AutoCloseable {
         UpdateAgentEndpointRequest req = new UpdateAgentEndpointRequest()
                 .withConfig(config);
 
-        RequestResult result = getControlClient().put(
-                "/runtimes/" + UrlUtils.encodePathSegment(agentId, "agentId")
-                        + "/endpoints/" + UrlUtils.encodePathSegment(endpointId, "endpointId"), req).block();
+        RequestResult result =
+                getControlClient()
+                        .put(
+                                "/runtimes/"
+                                        + UrlUtils.encodePathSegment(agentId, "agentId")
+                                        + "/endpoints/"
+                                        + UrlUtils.encodePathSegment(endpointId, "endpointId"),
+                                req)
+                        .block();
         return parseResult(result, AgentEndpointInfo.class, "update_agent_endpoint");
     }
 
@@ -285,9 +303,14 @@ public class RuntimeClient implements AutoCloseable {
      * @param endpointId endpoint ID (the UUID returned by {@link #createAgentEndpoint})
      */
     public AgentEndpointInfo deleteAgentEndpoint(String agentId, String endpointId) {
-        RequestResult result = getControlClient().delete(
-                "/runtimes/" + UrlUtils.encodePathSegment(agentId, "agentId")
-                        + "/endpoints/" + UrlUtils.encodePathSegment(endpointId, "endpointId")).block();
+        RequestResult result =
+                getControlClient()
+                        .delete(
+                                "/runtimes/"
+                                        + UrlUtils.encodePathSegment(agentId, "agentId")
+                                        + "/endpoints/"
+                                        + UrlUtils.encodePathSegment(endpointId, "endpointId"))
+                        .block();
         return parseResult(result, AgentEndpointInfo.class, "delete_agent_endpoint");
     }
 
@@ -299,9 +322,14 @@ public class RuntimeClient implements AutoCloseable {
      * @return the endpoint info
      */
     public AgentEndpointInfo findAgentEndpoint(String agentId, String endpointId) {
-        RequestResult result = getControlClient().get(
-                "/runtimes/" + UrlUtils.encodePathSegment(agentId, "agentId")
-                        + "/endpoints/" + UrlUtils.encodePathSegment(endpointId, "endpointId")).block();
+        RequestResult result =
+                getControlClient()
+                        .get(
+                                "/runtimes/"
+                                        + UrlUtils.encodePathSegment(agentId, "agentId")
+                                        + "/endpoints/"
+                                        + UrlUtils.encodePathSegment(endpointId, "endpointId"))
+                        .block();
         return parseResult(result, AgentEndpointInfo.class, "find_agent_endpoint");
     }
 
@@ -323,11 +351,187 @@ public class RuntimeClient implements AutoCloseable {
         }
     }
 
+    private synchronized Mono<RequestResult> protocolRequest(
+            String name,
+            String session,
+            String action,
+            JsonNode body,
+            Map<String, List<String>> query,
+            RuntimeProtocol.Options options) {
+        ProtocolWire.require(name != null && name.matches("[a-z][a-z0-9-]{0,46}[a-z0-9]"));
+        ProtocolWire.require((session != null && session.matches("[A-Za-z0-9_-]{1,64}")));
+        ProtocolWire.require(
+                options.userId() == null || options.userId().matches("[A-Za-z0-9_-]{1,128}"));
+        String token = options.bearerToken() == null ? authToken : options.bearerToken();
+        if (signMode == SignMode.V11_HMAC_SHA256) {
+            if (JsonUtils.isNotBlank(token) || JsonUtils.isNotBlank(authToken))
+                throw new IllegalArgumentException("Conflicting IAM and Bearer credentials");
+        } else if (JsonUtils.isBlank(token))
+            throw new IllegalArgumentException("Missing Bearer credentials");
+        Map<String, String> headers = buildDataHeaders(session, token, options.userId());
+        boolean history = action.equals("history");
+        boolean agui = action.equals("ag-ui") || action.equals("stop");
+        boolean stream =
+                action.equals("ag-ui")
+                        || action.equals("history")
+                        || action.equals("completions")
+                        || action.equals("playground")
+                        || (action.equals("openai") && body.path("stream").asBoolean(false));
+        headers.put("Accept", stream ? "text/event-stream" : "application/json");
+        if (options.channelId() != null) {
+            ProtocolWire.require(agui && ProtocolWire.validChannel(options.channelId()));
+            headers.put("X-Channel-Id", options.channelId());
+        }
+        if (agui) {
+            ProtocolWire.require(
+                    body.path("threadId").isTextual()
+                            && session.equals(body.path("threadId").textValue())
+                            && body.path("runId").isTextual()
+                            && ProtocolWire.validAguiId("runId", body.path("runId").textValue()));
+        }
+        String suffix =
+                switch (action) {
+                    case "ag-ui" -> "/ag-ui/agent";
+                    case "stop" -> "/ag-ui/agent/stop";
+                    case "openai" -> "/openai/v1/chat/completions";
+                    default -> "/v1/chat/" + action;
+                };
+        String path = "/agents/" + name + "/invocations" + suffix;
+        Map<String, List<String>> params = endpointQuery(options.endpoint());
+        if (query != null) {
+            var merged = new LinkedHashMap<>(query);
+            if (params != null) merged.putAll(params);
+            params = merged;
+        }
+        Double timeout = options.timeoutSeconds();
+        if (!history && !action.equals("interrupt") && !action.equals("stop") && timeout == null)
+            timeout = 900.0;
+        return getDataClient()
+                .request(history ? "GET" : "POST", path, headers, body, params, timeout)
+                .doOnDiscard(RequestResult.class, RequestResult::close);
+    }
+
+    private static Map<String, List<String>> pageQuery(int page) {
+        ProtocolWire.require(page >= 1 && page <= 10000);
+        return Map.of("page_idx", List.of(Integer.toString(page)));
+    }
+
+    public Flux<JsonNode> showChatHistory(
+            String name, String session, Integer page, RuntimeProtocol.Options options) {
+        return protocolRequest(
+                        name,
+                        session,
+                        "history",
+                        null,
+                        page == null ? null : pageQuery(page),
+                        options)
+                .flatMapMany(r -> RuntimeProtocol.legacyEvents(r, List.of()));
+    }
+
+    public Flux<JsonNode> showChatHistory(String name, String session, Integer page) {
+        return showChatHistory(name, session, page, RuntimeProtocol.Options.DEFAULT);
+    }
+
+    public Flux<JsonNode> showChatHistory(String name, String session) {
+        return showChatHistory(name, session, null);
+    }
+
+    public Mono<JsonNode> invokeChatInterrupt(
+            String name, String session, Object input, RuntimeProtocol.Options options) {
+        return protocolRequest(
+                        name,
+                        session,
+                        "interrupt",
+                        input == null ? null : RuntimeProtocol.object(input),
+                        null,
+                        options)
+                .map(RuntimeProtocol::interrupt);
+    }
+
+    public Mono<JsonNode> invokeChatInterrupt(String name, String session, Object input) {
+        return invokeChatInterrupt(name, session, input, RuntimeProtocol.Options.DEFAULT);
+    }
+
+    public Mono<JsonNode> invokeChatInterrupt(String name, String session) {
+        return invokeChatInterrupt(name, session, null);
+    }
+
+    public Flux<JsonNode> invokeChat(
+            String name, String session, Object input, RuntimeProtocol.Options options) {
+        var body = RuntimeProtocol.object(input);
+        return protocolRequest(name, session, "completions", body, null, options)
+                .flatMapMany(r -> RuntimeProtocol.legacyEvents(r, List.of()));
+    }
+
+    public Flux<JsonNode> invokeChat(String name, String session, Object input) {
+        return invokeChat(name, session, input, RuntimeProtocol.Options.DEFAULT);
+    }
+
+    public Flux<JsonNode> invokeChatPlayground(
+            String name, String session, Object input, RuntimeProtocol.Options options) {
+        var body = RuntimeProtocol.object(input);
+        List<String> secrets = ProtocolWire.playground(body);
+        return protocolRequest(name, session, "playground", body, null, options)
+                .flatMapMany(r -> RuntimeProtocol.legacyEvents(r, secrets));
+    }
+
+    public Flux<JsonNode> invokeChatPlayground(String name, String session, Object input) {
+        return invokeChatPlayground(name, session, input, RuntimeProtocol.Options.DEFAULT);
+    }
+
+    /** Emits AG-UI envelopes with numeric id and event data. */
+    public Flux<JsonNode> invokeAgui(
+            String name, String session, Object input, RuntimeProtocol.Options options) {
+        var body = RuntimeProtocol.object(input);
+        ProtocolWire.agui(body.deepCopy());
+        return protocolRequest(name, session, "ag-ui", body, null, options)
+                .flatMapMany(r -> RuntimeProtocol.events(r, body, false));
+    }
+
+    public Flux<JsonNode> invokeAgui(String name, String session, Object input) {
+        return invokeAgui(name, session, input, RuntimeProtocol.Options.DEFAULT);
+    }
+
+    public Mono<Void> stopAgui(
+            String name, String session, Object input, RuntimeProtocol.Options options) {
+        return protocolRequest(name, session, "stop", RuntimeProtocol.object(input), null, options)
+                .doOnNext(RuntimeProtocol::stopped)
+                .then();
+    }
+
+    public Mono<Void> stopAgui(String name, String session, Object input) {
+        return stopAgui(name, session, input, RuntimeProtocol.Options.DEFAULT);
+    }
+
+    private Flux<JsonNode> openAiCompletion(
+            String name, String session, Object input, RuntimeProtocol.Options options) {
+        var body = RuntimeProtocol.object(input);
+        OpenAiWire.request(body);
+        boolean includeUsage = body.at("/stream_options/include_usage").asBoolean();
+        return protocolRequest(name, session, "openai", body, null, options)
+                .flatMapMany(
+                        r ->
+                                body.path("stream").asBoolean(false)
+                                        ? RuntimeProtocol.events(r, null, includeUsage)
+                                        : Flux.just(RuntimeProtocol.json(r, "chat.completion")));
+    }
+
+    /** Emits one complete response by default or the individual chunks for stream=true. */
+    public Flux<JsonNode> invokeOpenAiChat(
+            String name, String session, Object input, RuntimeProtocol.Options options) {
+        return openAiCompletion(name, session, input, options);
+    }
+
+    public Flux<JsonNode> invokeOpenAiChat(String name, String session, Object input) {
+        return invokeOpenAiChat(name, session, input, RuntimeProtocol.Options.DEFAULT);
+    }
+
     /** Invoke an agent and return the raw response, including SSE or NDJSON streams. */
     public RequestResult invokeAgentRaw(String agentName, String sessionId, String payload,
                                          String bearerToken, String endpoint, int timeout,
                                          String userId, String customPath) {
-        String path = "/runtimes/" + UrlUtils.encodePathSegment(agentName, "agentName") + "/invocations";
+        String path =
+                "/runtimes/" + UrlUtils.encodePathSegment(agentName, "agentName") + "/invocations";
         if (JsonUtils.isNotBlank(customPath)) {
             path += "/" + UrlUtils.encodeRelativePath(customPath, "customPath");
         }
@@ -426,9 +630,12 @@ public class RuntimeClient implements AutoCloseable {
             // Single file: application/octet-stream, raw bytes streamed, path = remote FILE path.
             Map<String, Object> file = files.get(0);
             FileSpec spec = resolveFileSpec(file, 0);
-            String fileRemote = (file.get("path") != null && !String.valueOf(file.get("path")).isBlank())
-                    ? String.valueOf(file.get("path"))
-                    : (path.endsWith("/") ? path + spec.filename : path + "/" + spec.filename);
+            String fileRemote =
+                    (file.get("path") != null && !String.valueOf(file.get("path")).isBlank())
+                            ? String.valueOf(file.get("path"))
+                            : (path.endsWith("/")
+                                    ? path + spec.filename
+                                    : path + "/" + spec.filename);
             params.put("path", List.of(fileRemote));
             headers.put("Content-Type", "application/octet-stream");
             result = getDataClient().request(
@@ -507,8 +714,12 @@ public class RuntimeClient implements AutoCloseable {
                 }
                 long size = Files.size(path);
                 if (size > MAX_FILE_SIZE) {
-                    throw new IllegalArgumentException("File too large: " + local
-                            + " (" + String.format("%.1fMB, max 100MB", size / 1024.0 / 1024.0) + ")");
+                    throw new IllegalArgumentException(
+                            "File too large: "
+                                    + local
+                                    + " ("
+                                    + String.format("%.1fMB, max 100MB", size / 1024.0 / 1024.0)
+                                    + ")");
                 }
                 return new FileSpec(Files.readAllBytes(path), filenameOf(local),
                         "application/octet-stream");
@@ -559,7 +770,8 @@ public class RuntimeClient implements AutoCloseable {
         for (int index = 0; index < filename.length(); index++) {
             char value = filename.charAt(index);
             if (value == '\r' || value == '\n' || value == '\0' || Character.isISOControl(value)) {
-                throw new IllegalArgumentException("Multipart filename contains control characters");
+                throw new IllegalArgumentException(
+                        "Multipart filename contains control characters");
             }
         }
         return filename.replace("\\", "%5C").replace("\"", "%22");
